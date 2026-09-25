@@ -1,24 +1,29 @@
 # Monitored Perimeter Zones Definition
-# Coordinates are defined as an ordered list of [x, y] polygon vertices (pixel coordinates or normalized)
+# Supported coordinate_mode: "normalized" (values in [0.0, 1.0]) or "absolute" (pixel coordinates)
+
 zones:
-  - id: "zone_perimeter_entry"
-    name: "Perimeter Entry Gate"
-    description: "Primary access boundary zone"
+  - id: "zone_courtyard_transit"
+    name: "Courtyard Perimeter Transit"
+    description: "Main outdoor walkway zone monitored for perimeter traffic"
+    coordinate_mode: "normalized"
     polygon:
-      - [100, 150]
-      - [450, 150]
-      - [450, 480]
-      - [100, 480]
-    color: [0, 255, 0] # BGR color for visualization (Green)
+      - [0.15, 0.40]
+      - [0.85, 0.40]
+      - [0.85, 0.85]
+      - [0.15, 0.85]
+    color: [0, 220, 0] # BGR color for visualization (Green)
     active: true
 
-  - id: "zone_restricted_interior"
-    name: "Restricted Secure Zone"
-    description: "High-security perimeter sector requiring dwell monitoring"
+  - id: "zone_restricted_building"
+    name: "Restricted Facility Boundary"
+    description: "Restricted non-convex access zone adjacent to building entrance"
+    coordinate_mode: "absolute"
     polygon:
-      - [500, 200]
-      - [850, 200]
-      - [850, 600]
-      - [500, 600]
-    color: [0, 0, 255] # BGR color for visualization (Red)
+      - [450, 180]
+      - [720, 180]
+      - [720, 360]
+      - [580, 360]
+      - [580, 280]
+      - [450, 280]
+    color: [0, 0, 240] # BGR color for visualization (Red)
     active: true
