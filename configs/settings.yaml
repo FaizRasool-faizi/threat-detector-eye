@@ -18,15 +18,15 @@ detection:
 
 tracking:
   tracker_type: "bytetrack"
-  track_high_thresh: 0.5
-  track_low_thresh: 0.1
-  new_track_thresh: 0.6
-  track_buffer: 30
-  match_thresh: 0.8
+  track_activation_threshold: 0.25
+  lost_track_buffer: 30
+  minimum_matching_threshold: 0.8
+  minimum_consecutive_frames: 1
+  trajectory_length: 30
   reference_point: "bottom_center"  # Reference point on bounding box for zone calculations
 
 input:
-  default_source: "recordings/input/sample.mp4"
+  default_source: "recordings/input/sample_perimeter.mp4"
   fps_limit: null         # null for original speed, or float to throttle
 
 outputs:
