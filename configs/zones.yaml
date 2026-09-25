@@ -1,0 +1,24 @@
+# Monitored Perimeter Zones Definition
+# Coordinates are defined as an ordered list of [x, y] polygon vertices (pixel coordinates or normalized)
+zones:
+  - id: "zone_perimeter_entry"
+    name: "Perimeter Entry Gate"
+    description: "Primary access boundary zone"
+    polygon:
+      - [100, 150]
+      - [450, 150]
+      - [450, 480]
+      - [100, 480]
+    color: [0, 255, 0] # BGR color for visualization (Green)
+    active: true
+
+  - id: "zone_restricted_interior"
+    name: "Restricted Secure Zone"
+    description: "High-security perimeter sector requiring dwell monitoring"
+    polygon:
+      - [500, 200]
+      - [850, 200]
+      - [850, 600]
+      - [500, 600]
+    color: [0, 0, 255] # BGR color for visualization (Red)
+    active: true

@@ -1,0 +1,56 @@
+# Virtual environment
+.venv/
+venv/
+ENV/
+env/
+
+# Python cache & artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Model weights & large datasets
+models/pretrained/*.pt
+models/pretrained/*.onnx
+models/pretrained/*.engine
+models/custom/*.pt
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/samples/*
+!data/samples/.gitkeep
+
+# Recordings & test media (keep demo if needed, exclude raw large files)
+recordings/input/*
+!recordings/input/.gitkeep
+recordings/demo/*
+!recordings/demo/.gitkeep
+
+# Runtime Outputs & Logs
+outputs/videos/*
+!outputs/videos/.gitkeep
+outputs/snapshots/*
+!outputs/snapshots/.gitkeep
+outputs/reports/*
+!outputs/reports/.gitkeep
+logs/*.log
+logs/*.csv
+logs/*.json
+!logs/.gitkeep
+
+# IDE and OS
+.vscode/
+.idea/
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Streamlit config / cache
+.streamlit/

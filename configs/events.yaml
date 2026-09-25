@@ -1,0 +1,31 @@
+# Perimeter Awareness Event Engine Rules
+events:
+  OBJECT_ENTERED_ZONE:
+    enabled: true
+    severity: "MEDIUM"
+    cooldown_seconds: 2.0
+    trigger_alert: true
+    capture_snapshot: true
+
+  OBJECT_LEFT_ZONE:
+    enabled: true
+    severity: "LOW"
+    cooldown_seconds: 2.0
+    trigger_alert: false
+    capture_snapshot: false
+
+  OBJECT_PRESENT_TOO_LONG:
+    enabled: true
+    severity: "HIGH"
+    dwell_threshold_seconds: 5.0
+    cooldown_seconds: 5.0
+    trigger_alert: true
+    capture_snapshot: true
+
+  OBJECT_COUNT_THRESHOLD:
+    enabled: true
+    severity: "HIGH"
+    zone_count_limit: 3
+    cooldown_seconds: 10.0
+    trigger_alert: true
+    capture_snapshot: true

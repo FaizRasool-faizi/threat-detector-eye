@@ -1,0 +1,42 @@
+# System & Application Settings
+app:
+  name: "Perimeter Situational Awareness System"
+  version: "0.1.0"
+  debug: true
+
+hardware:
+  device: "cuda"          # 'cuda' or 'cpu'
+  gpu_device_id: 0
+
+detection:
+  model_type: "yolov8n"   # Start with nano for fast, lightweight baseline
+  model_path: "models/pretrained/yolov8n.pt"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  target_classes: [0]     # 0: person in COCO dataset
+  imgsz: 640
+
+tracking:
+  tracker_type: "bytetrack"
+  track_high_thresh: 0.5
+  track_low_thresh: 0.1
+  new_track_thresh: 0.6
+  track_buffer: 30
+  match_thresh: 0.8
+  reference_point: "bottom_center"  # Reference point on bounding box for zone calculations
+
+input:
+  default_source: "recordings/input/sample.mp4"
+  fps_limit: null         # null for original speed, or float to throttle
+
+outputs:
+  video_output_dir: "outputs/videos"
+  snapshot_output_dir: "outputs/snapshots"
+  reports_output_dir: "outputs/reports"
+  save_annotated_video: true
+
+logging:
+  log_level: "INFO"
+  log_file: "logs/system.log"
+  events_csv: "logs/events.csv"
+  events_json: "logs/events.json"
