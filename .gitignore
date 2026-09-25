@@ -30,6 +30,8 @@ data/samples/*
 # Recordings & test media (keep demo if needed, exclude raw large files)
 recordings/input/*
 !recordings/input/.gitkeep
+!recordings/input/README.md
+!recordings/input/sample_short.mp4
 recordings/demo/*
 !recordings/demo/.gitkeep
 
