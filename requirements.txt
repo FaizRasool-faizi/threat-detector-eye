@@ -1,0 +1,21 @@
+# AI-Powered Perimeter Situational Awareness System Dependencies
+# Verified on Windows 11 (x64), Python 3.11.9, NVIDIA RTX 4060 (Driver 580.97)
+
+# PyTorch CUDA 12.4
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124
+
+# Computer Vision, Object Detection & Tracking
+ultralytics==8.4.162
+supervision==0.30.5
+opencv-python==5.0.0.93
+
+# Configuration & Utilities
+PyYAML==6.0.3
+
+# Operational Dashboard
+streamlit==1.64.0
+
+# Testing Framework
+pytest==9.1.1
