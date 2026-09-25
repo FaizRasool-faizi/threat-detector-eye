@@ -5,12 +5,12 @@ app:
   debug: true
 
 hardware:
-  device: "cuda"          # 'cuda' or 'cpu'
+  device: "cuda:0"        # 'cuda:0' or 'cpu'
   gpu_device_id: 0
 
 detection:
-  model_type: "yolov8n"   # Start with nano for fast, lightweight baseline
-  model_path: "models/pretrained/yolov8n.pt"
+  model_type: "yolo11n"   # Official Ultralytics 8.4 architecture
+  model_path: "models/pretrained/yolo11n.pt"
   confidence_threshold: 0.35
   iou_threshold: 0.45
   target_classes: [0]     # 0: person in COCO dataset

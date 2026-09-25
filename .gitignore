@@ -24,6 +24,8 @@ data/processed/*
 !data/processed/.gitkeep
 data/samples/*
 !data/samples/.gitkeep
+!data/samples/*.jpg
+!data/samples/README.md
 
 # Recordings & test media (keep demo if needed, exclude raw large files)
 recordings/input/*
