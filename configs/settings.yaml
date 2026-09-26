@@ -62,3 +62,19 @@ analytics:
   reporting:
     include_empty_zones: true
 
+dashboard:
+  enabled: true
+  title: "Perimeter Situational Awareness Monitor"
+  default_source_type: "recorded" # "recorded", "webcam", "rtsp"
+  default_recorded_path: "recordings/input/sample_perimeter.mp4"
+  default_webcam_index: 0
+  default_rtsp_url: "rtsp://192.168.1.100:8554/live"
+  max_recent_events: 50
+  max_recent_snapshots: 8
+  show_zones: true
+  show_tracking: true
+  show_alerts: true
+  save_snapshots: true
+  logging_enabled: true
+
+
