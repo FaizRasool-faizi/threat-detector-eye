@@ -36,7 +36,11 @@ outputs:
   save_annotated_video: true
 
 logging:
+  enabled: true
   log_level: "INFO"
   log_file: "logs/system.log"
   events_csv: "logs/events.csv"
   events_json: "logs/events.json"
+  flush_interval: 10
+  append: true
+  max_log_size_mb: 50
