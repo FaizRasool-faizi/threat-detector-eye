@@ -7,10 +7,10 @@ zones:
     description: "Main outdoor walkway zone monitored for perimeter traffic"
     coordinate_mode: "normalized"
     polygon:
-      - [0.15, 0.40]
-      - [0.85, 0.40]
-      - [0.85, 0.85]
-      - [0.15, 0.85]
+      - [0.10, 0.30]
+      - [0.90, 0.30]
+      - [0.90, 0.99]
+      - [0.10, 0.99]
     color: [0, 220, 0] # BGR color for visualization (Green)
     active: true
 

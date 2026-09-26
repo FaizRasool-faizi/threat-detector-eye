@@ -46,6 +46,8 @@ This document provides diagnosis and resolution procedures for common issues acr
   4. Ensure Windows Defender Firewall allows inbound traffic on the selected port.
   5. The pipeline uses bounded retry logic (`reconnect_attempts` in `configs/settings.yaml`). If Wi-Fi briefly drops, `VideoStream` will attempt bounded reconnects before emitting an EOF/Error.
   6. If latency is high, reduce the mobile app streaming resolution to 720p and set target bitrate to 2 Mbps.
+  7. If your mobile RTSP server requires authentication, specify credentials directly in the stream URL: `rtsp://<username>:<password>@<mobile-ip>:<port>/<path>`. Credentials are automatically masked as `rtsp://***:***@...` in all UI cards, logs, and generated validation reports.
+  8. For close-up or desk-mounted mobile camera setups, a standing or walking person's feet naturally fall near the bottom edge of the frame (Y ≈ 0.95–0.99). Ensure floor-level polygon zones extend to Y = 0.99 so bottom-center reference points reliably register zone transitions.
 
 ---
 

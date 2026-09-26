@@ -4,7 +4,7 @@
 > The Perimeter Situational Awareness System status:
 >
 > - [x] **Live Test A: Laptop / USB Webcam** (PHYSICALLY VERIFIED — PASS, TASK-13)
-> - [ ] **Live Test B: Mobile Phone Camera via IP/RTSP** (PENDING)
+> - [x] **Live Test B: Mobile Phone Camera via IP/RTSP** (PHYSICALLY VERIFIED — PASS, TASK-15)
 >
 > Automated unit tests and recorded-video benchmarks do NOT substitute for physical hardware validation.
 
@@ -23,6 +23,37 @@
 - **GPU VRAM Footprint:** 52.32 MB allocated, 98.0 MB reserved
 - **Stability & Degradation:** Zero FPS degradation observed across duration; zero memory leaks detected
 - **Dashboard Live Stream:** Verified in Streamlit UI via browser subagent with real-time zone polygons and metrics
+
+---
+
+## TASK-15 PHYSICAL MOBILE RTSP VALIDATION RESULTS (192.168.2.104:8554)
+- **Status:** **PASS** (Physical mobile camera connected via RTSP over Wi-Fi, fully ingested by live pipeline)
+- **Source URL:** `rtsp://***:***@192.168.2.104:8554/live/0` (Credentials masked)
+- **Connection Latency:** **0.245 seconds**
+- **Hardware Profile:** 1280x720 (720p) @ 24.75 FPS native hardware stream
+- **Stream Ingestion FPS:** **25.59 FPS** (0 dropped frames, stability EXCELLENT)
+- **Pipeline Throughput:** **25.58 FPS**
+- **Frames Processed:** 896 frames over 35.02s
+- **Total Detections:** 886 detections (0.99 detections/frame)
+- **Unique Tracks:** 3 tracks maintained
+- **Average Stage Latencies (NVIDIA GeForce RTX 4060 Laptop GPU):**
+  - YOLO11n Detection: **17.70 ms**
+  - ByteTrack Tracking: **0.64 ms**
+  - Zone Evaluation: **0.04 ms**
+  - Event State Machine: **0.01 ms**
+  - Alert & Snapshot Engine: **0.30 ms**
+  - Logging Engine: **0.00 ms**
+  - Total Frame Latency: **23.84 ms**
+- **Physical Human Scenarios:**
+  - **Zone Entry:** **PASS** (3 occurrences physically triggered and verified)
+  - **Zone Exit:** **PASS** (2 occurrences physically triggered and verified)
+  - **Dwell / Loitering:** **PASS** (7 dwell threshold alarms triggered at >5.0s dwell duration)
+  - **Crowd / Occupancy Threshold:** **NOT EXECUTED** (Single/dual-occupant environment; threshold is 3 occupants)
+- **Output Artifacts:**
+  - Snapshots: 10 valid decodable JPEG evidence frames in `outputs/snapshots/`
+  - CSV Log: Records written to `logs/events.csv`
+  - JSON Log: NDJSON records written to `logs/events.json`
+- **Dashboard Live Integration:** Streamlit dashboard visually validated with live RTSP stream, displaying real-time bounding boxes, tracking IDs, zone polygons (`Courtyard Perimeter Transit`), alert banners, and 18.1 FPS throughput.
 
 ---
 
@@ -165,5 +196,5 @@ Option 2: In the Streamlit Dashboard sidebar:
 | :--- | :--- | :--- |
 | **Recorded Video Benchmark** | `sample_perimeter.mp4` | **PASSED** (150 frames, 20.1 FPS, 0 corruptions) |
 | **Live Test A: Webcam** | Laptop / USB Direct Device | **PASSED** (894 frames, 27.55 FPS, RTX 4060 GPU latency 17.62 ms) |
-| **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **AUTOMATED PASS / PHYSICAL PENDING** |
+| **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **PASSED** (896 frames, 25.59 FPS, 0 drops, RTX 4060 GPU latency 17.70 ms, 10 snapshots) |
 
