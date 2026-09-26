@@ -1,0 +1,56 @@
+{
+  "timestamp": "2026-09-26T07:46:39.654174",
+  "task_id": "TASK-12",
+  "benchmark_name": "Full End-to-End System Integration Benchmark",
+  "environment": {
+    "python_version": "3.11.9",
+    "pytorch_version": "2.6.0+cu124",
+    "cuda_available": true,
+    "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "model_path": "models/pretrained/yolo11n.pt",
+    "device": "cuda:0"
+  },
+  "config_validation": {
+    "is_valid": true,
+    "issues": {
+      "settings": [],
+      "zones": [],
+      "events": []
+    }
+  },
+  "processing_metrics": {
+    "input_source": "D:\\Faiz\\SMIT\\swera projects\\perimeter-awareness\\recordings\\input\\sample_perimeter.mp4",
+    "frames_processed": 150,
+    "total_detections": 819,
+    "detections_per_frame": 5.46,
+    "unique_track_ids": 14,
+    "wall_clock_time_seconds": 7.459,
+    "end_to_end_fps": 20.1
+  },
+  "latency_profile_ms": {
+    "yolo_inference_avg": 35.95,
+    "yolo_inference_p95": 31.84,
+    "tracking_avg": 1.72,
+    "zone_evaluation_avg": 0.12,
+    "event_engine_avg": 0.03,
+    "alert_snapshot_avg": 4.88,
+    "logging_avg": 0.07,
+    "total_frame_pipeline_avg": 47.95
+  },
+  "pipeline_events_and_alerts": {
+    "total_events_emitted": 57,
+    "total_alerts_triggered": 39,
+    "total_snapshots_captured": 39,
+    "corrupted_snapshots_detected": 0,
+    "csv_log_exists": true,
+    "json_log_exists": true,
+    "csv_file_size_bytes": 17009,
+    "json_file_size_bytes": 32567
+  },
+  "analytics_validation": {
+    "records_parsed": 57,
+    "consistency_passed": true,
+    "unique_tracks_analytics": 13
+  },
+  "status": "PASS"
+}

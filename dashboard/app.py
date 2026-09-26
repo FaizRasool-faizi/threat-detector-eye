@@ -157,7 +157,8 @@ def main() -> None:
 
     if start_clicked:
         try:
-            # Build and initialize pipeline service
+            state.source_type = source_key
+            state.source_val = str(source_val)
             pipeline = PipelineService(
                 source=source_val,
                 source_type=source_key,
@@ -178,9 +179,18 @@ def main() -> None:
             state.stopped = False
             state.paused = False
             state.completed = False
+            state.connection_status = "CONNECTED"
         except Exception as exc:
-            state.add_error(f"Failed to start pipeline: {exc}")
-            st.sidebar.error(f"Error: {exc}")
+            state.connection_status = "FAILED"
+            state.running = False
+            state.stopped = True
+            st.session_state.is_running = False
+            state.add_error(f"Failed to connect to {source_key.upper()} source ({source_val}): {exc}")
+            st.sidebar.error(f"Source Connection Failed: {exc}")
+
+    # Track currently selected source in state
+    state.source_type = source_key
+    state.source_val = str(source_val)
 
     # ---------------------------------------------------------
     # MAIN MONITORING DASHBOARD LAYOUT
@@ -200,15 +210,28 @@ def main() -> None:
         status_label = "STOPPED"
         status_color = "#ef4444"
 
-    # Header with Status Indicator
+    conn_color = "#22c55e" if state.connection_status == "CONNECTED" else ("#ef4444" if state.connection_status == "FAILED" else "#38bdf8")
+
+    # Header with Status Indicator and Source Telemetry
     st.markdown(
         f"""
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
             <div>
                 <h1 style="margin: 0; font-size: 26px;">PERIMETER AWARENESS MONITOR</h1>
-                <span style="font-size: 13px; color: #94a3b8;">Real-Time Multi-Zone Situational Surveillance & Telemetry</span>
+                <div style="font-size: 13px; color: #94a3b8; margin-top: 4px;">
+                    Source: <code>{state.source_val}</code> &nbsp;|&nbsp; Type: <strong style="color: #f8fafc;">{state.source_type.upper()}</strong>
+                </div>
             </div>
-            <div style="text-align: right;">
+            <div style="display: flex; gap: 8px; align-items: center;">
+                <span style="
+                    background: rgba(255,255,255,0.06);
+                    border: 1px solid {conn_color};
+                    color: {conn_color};
+                    padding: 4px 10px;
+                    border-radius: 4px;
+                    font-weight: 700;
+                    font-size: 11px;
+                ">FEED: {state.connection_status}</span>
                 <span style="
                     background: rgba(255,255,255,0.06);
                     border: 1px solid {status_color};
@@ -227,6 +250,7 @@ def main() -> None:
     if state.pipeline_errors:
         for err in state.pipeline_errors[-3:]:
             st.error(f"⚠️ {err}")
+
 
     # Top KPI Metrics Placeholder
     metrics_placeholder = st.empty()

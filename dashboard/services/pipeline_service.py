@@ -44,6 +44,13 @@ class PipelineFrameResult:
     fps: float
     inference_latency_ms: float
     active_track_count: int
+    tracking_latency_ms: float = 0.0
+    zone_latency_ms: float = 0.0
+    event_latency_ms: float = 0.0
+    alert_latency_ms: float = 0.0
+    logging_latency_ms: float = 0.0
+    total_frame_latency_ms: float = 0.0
+
 
 
 class PipelineService:
@@ -224,31 +231,41 @@ class PipelineService:
         det_latency_ms = (time.perf_counter() - det_start) * 1000.0
 
         # 3. Tracking
+        trk_start = time.perf_counter()
         tracked_objects = self.tracker.update(detections, frame_idx=frame_idx)
+        trk_latency_ms = (time.perf_counter() - trk_start) * 1000.0
 
         # 4. Zone Evaluation
+        zone_start = time.perf_counter()
         zone_eval = self.zone_manager.evaluate(
             tracks=tracked_objects,
             frame_width=w,
             frame_height=h,
             frame_idx=frame_idx,
         )
+        zone_latency_ms = (time.perf_counter() - zone_start) * 1000.0
 
         # 5. Event State Machine
+        ev_start = time.perf_counter()
         events = self.event_engine.update(
             zone_evaluation=zone_eval,
             active_tracks=tracked_objects,
             timestamp=timestamp,
             frame_idx=frame_idx,
         )
+        ev_latency_ms = (time.perf_counter() - ev_start) * 1000.0
 
         # 6. Alert & Snapshot Handling
+        alert_start = time.perf_counter()
         alerts = self.alert_engine.process_events(events, frame=frame)
+        alert_latency_ms = (time.perf_counter() - alert_start) * 1000.0
 
         # 7. Persistence Logging
+        log_start = time.perf_counter()
         if self.logging_enabled and self.logger is not None:
             for ad in alerts:
                 self.logger.log_event(ad.event, alert_decision=ad)
+        log_latency_ms = (time.perf_counter() - log_start) * 1000.0
 
         # 8. Visual Annotations (Composition)
         annotated = frame.copy()
@@ -262,6 +279,7 @@ class PipelineService:
         # 9. Rolling FPS Calculation
         t_end = time.perf_counter()
         frame_elapsed = t_end - t_start
+        total_frame_latency_ms = frame_elapsed * 1000.0
         instant_fps = (1.0 / frame_elapsed) if frame_elapsed > 0 else 30.0
         self._fps_history.append(instant_fps)
         if len(self._fps_history) > 20:
@@ -282,7 +300,14 @@ class PipelineService:
             fps=round(self._rolling_fps, 1),
             inference_latency_ms=round(det_latency_ms, 2),
             active_track_count=len(tracked_objects),
+            tracking_latency_ms=round(trk_latency_ms, 2),
+            zone_latency_ms=round(zone_latency_ms, 2),
+            event_latency_ms=round(ev_latency_ms, 2),
+            alert_latency_ms=round(alert_latency_ms, 2),
+            logging_latency_ms=round(log_latency_ms, 2),
+            total_frame_latency_ms=round(total_frame_latency_ms, 2),
         )
+
 
     def reset(self) -> None:
         """Reset internal pipeline state to beginning."""

@@ -49,6 +49,7 @@ class VideoStream:
 
         self._cap = cv2.VideoCapture(self.resolved_source)
         if not self._cap.isOpened():
+            self.release()
             raise RuntimeError(f"Failed to open video source: {self.raw_source}")
 
         # Extract and sanitize video properties
@@ -64,8 +65,17 @@ class VideoStream:
         )
         self._current_frame_index = 0
 
-    def _resolve_source(self, source: Union[str, int, Path]) -> Tuple[Union[str, int], bool]:
+    def _resolve_source(self, source: Union[str, int, Path, dict]) -> Tuple[Union[str, int], bool]:
         """Resolve the source to a typed OpenCV parameter and detect if it is a live stream."""
+        if isinstance(source, dict):
+            src_type = str(source.get("type", "file")).lower()
+            if src_type in ("webcam", "camera"):
+                return int(source.get("device_index", 0)), True
+            elif src_type in ("rtsp", "network", "url", "stream"):
+                return str(source.get("url", "")).strip(), True
+            else:
+                source = source.get("path", "")
+
         if isinstance(source, int):
             return source, True
 
@@ -89,6 +99,7 @@ class VideoStream:
             raise FileNotFoundError(f"Video file not found at: {path}")
 
         return str(path), False
+
 
     @property
     def fps(self) -> float:
@@ -185,8 +196,44 @@ class VideoStream:
             self._cap.release()
             self._cap = None
 
+    def close(self) -> None:
+        """Alias for release() ensuring standard resource cleanup."""
+        self.release()
+
+    @classmethod
+    def from_config(
+        cls,
+        settings: Optional[dict] = None,
+        **kwargs,
+    ) -> "VideoStream":
+        """Instantiate VideoStream using project configuration.
+
+        Args:
+            settings: Project settings dictionary (defaults to loaded settings.yaml).
+            **kwargs: Overrides for VideoStream parameters.
+        """
+        if settings is None:
+            from src.utils.config_loader import load_settings
+            settings = load_settings()
+
+        input_cfg = settings.get("input", {})
+        source_cfg = input_cfg.get("source")
+        if source_cfg:
+            source = source_cfg
+        else:
+            source = input_cfg.get("default_source", "recordings/input/sample_perimeter.mp4")
+
+        target_fps = input_cfg.get("fps_limit")
+
+        # Allow kwargs to override
+        final_source = kwargs.pop("source", source)
+        final_target_fps = kwargs.pop("target_fps", target_fps)
+
+        return cls(source=final_source, target_fps=final_target_fps, **kwargs)
+
     def __enter__(self) -> "VideoStream":
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         self.release()
+

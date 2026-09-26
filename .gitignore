@@ -42,6 +42,7 @@ outputs/snapshots/*
 !outputs/snapshots/.gitkeep
 outputs/reports/*
 !outputs/reports/.gitkeep
+!outputs/reports/task12_integration_report.json
 logs/*.log
 logs/*.csv
 logs/*.json

@@ -1,0 +1,130 @@
+# Mandatory Final Live-Camera Integration & Testing Plan
+
+> **CRITICAL ARCHITECTURAL DIRECTIVE:**
+> The Perimeter Situational Awareness System **must not be marked production-complete** until physical live-camera verification has been performed and verified on both hardware targets:
+>
+> - [ ] **Live Test A: Laptop / USB Webcam** (PENDING)
+> - [ ] **Live Test B: Mobile Phone Camera via IP/RTSP** (PENDING)
+>
+> Automated unit tests and recorded-video benchmarks do NOT substitute for physical hardware validation.
+
+---
+
+## LIVE TEST A — LAPTOP / USB WEBCAM PROCEDURE
+
+### 1. Hardware Connection & Setup
+- Connect the USB webcam to an available USB 3.0/USB-C port on the workstation, or ensure the laptop's integrated camera is enabled in Windows Device Manager.
+- Ensure camera privacy shutters are open.
+
+### 2. Identifying Webcam Device Index on Windows
+- By convention in OpenCV DirectShow/MSMF on Windows:
+  - Default integrated webcam: Index `0`
+  - External USB webcam: Index `1` (or `2` if multiple video capture devices exist)
+- To verify programmatically:
+  ```powershell
+  .venv\Scripts\python.exe -c "import cv2; cap = cv2.VideoCapture(0); print('Index 0 Open:', cap.isOpened()); cap.release()"
+  ```
+
+### 3. Configuration Setup
+Option 1: In `configs/settings.yaml`:
+```yaml
+input:
+  source:
+    type: "webcam"
+    device_index: 0
+```
+Option 2: In the Streamlit Dashboard sidebar:
+- Select Source Type: `Webcam`
+- Set Camera Index: `0` (or `1`)
+
+### 4. Starting the Pipeline
+- **Via CLI / Pipeline Service**:
+  ```powershell
+  .venv\Scripts\python.exe -c "from dashboard.services.pipeline_service import PipelineService; s = PipelineService(source=0, source_type='webcam'); s.initialize(); print('Webcam initialized successfully'); s.close()"
+  ```
+- **Via Streamlit Dashboard**:
+  ```powershell
+  .venv\Scripts\streamlit.exe run dashboard/app.py
+  ```
+  In the browser (`http://localhost:8501`), select `Webcam` and click **▶ START**.
+
+### 5. Expected Real-Time Behaviors
+- **Detection**: Real-time bounding boxes around persons walking within the camera field of view with confidence > 0.35.
+- **Tracking**: Persistent ByteTrack IDs maintaining trajectory trails without ID switches when walking across the scene.
+- **Zone Behavior**: Real-time evaluation of the subject's bottom-center point against configured zones.
+- **Events & Alerts**:
+  - `OBJECT_ENTERED_ZONE` emitted when stepping into a zone.
+  - `OBJECT_LEFT_ZONE` emitted upon exiting the zone.
+  - `OBJECT_PRESENT_TOO_LONG` emitted if lingering past the dwell threshold (e.g. 5.0 seconds).
+  - High-visibility banner alert card appears on the top-right of the video monitor.
+- **Snapshots**: Evidence frame captured into `outputs/snapshots/` and displayed in the dashboard gallery.
+- **Logging**: Simultaneous row written to `logs/events.csv` and NDJSON line to `logs/events.json`.
+
+### 6. Safe Shutdown & Resource Cleanup
+- Click **⏹ STOP** in the dashboard sidebar, or press `Ctrl + C` in the terminal.
+- Verify `cv2.VideoCapture` is released and the camera activity LED turns off.
+
+### 7. Troubleshooting Common Webcam Issues
+- **Error: "Failed to open video source: 0"**: Another application (Teams, Zoom, Windows Camera) is holding an exclusive lock on the camera device. Close competing applications.
+- **Black / Blank Frames**: Check Windows Privacy Settings: *Settings -> Privacy & Security -> Camera -> Allow apps to access your camera*.
+
+---
+
+## LIVE TEST B — MOBILE PHONE CAMERA (IP / RTSP STREAM) PROCEDURE
+
+### 1. Mobile Device & Network Requirements
+- Smartphone (Android or iOS) with a working camera.
+- Workstation and mobile phone connected to the **same local Wi-Fi network** (or USB tethering network).
+
+### 2. Camera Streaming Application
+- Install any generic, standard RTSP/HTTP video streaming application on the mobile phone (e.g., RTSP Camera, IP Webcam, or equivalent).
+- Configure the application:
+  - Resolution: 1280x720 (720p) or 1920x1080 (1080p)
+  - Target Framerate: 25 - 30 FPS
+  - Protocol: RTSP (`rtsp://<phone-ip>:<port>/...`) or HTTP MJPEG (`http://<phone-ip>:<port>/video`)
+
+### 3. Obtaining Stream URL
+- Start the server on the mobile application.
+- Note the local LAN address displayed on the phone screen (e.g. `rtsp://<phone-ip>:8554/live` or `http://<phone-ip>:8080/video`).
+
+### 4. Testing Network Connectivity
+Verify that the workstation can reach the mobile device port:
+```powershell
+Test-NetConnection -ComputerName <phone-ip> -Port <port>
+```
+
+### 5. Running the Pipeline on Mobile Stream
+- **In `configs/settings.yaml`**:
+  ```yaml
+  input:
+    source:
+      type: "rtsp"
+      url: "rtsp://<phone-ip>:<port>/live"
+  ```
+- **In Streamlit Dashboard**:
+  - Select Source Type: `RTSP / IP Stream`
+  - Enter Stream URL: `rtsp://<phone-ip>:<port>/live`
+  - Click **▶ START**
+
+### 6. Expected Real-Time Behaviors
+- Consistent ingestion of wireless video frames without excessive buffering latency.
+- Stable person detection and track continuity as individuals navigate the monitored physical space.
+- Correct triggering of zone entry/exit, dwell breaches, and automated snapshot logging.
+
+### 7. Safe Termination & Cleanup
+- Click **⏹ STOP** in the dashboard.
+- Verify the network socket disconnects cleanly and no background worker threads persist.
+
+### 8. Troubleshooting Network Stream Issues
+- **Connection Timeout**: Ensure phone and laptop are on the same Wi-Fi subnet and AP isolation / client isolation is disabled on the Wi-Fi router.
+- **High Latency / Lag**: Reduce mobile streaming resolution to 720p, or set target bitrate to 2 - 4 Mbps.
+
+---
+
+## STATUS SUMMARY
+
+| Test Item | Verification Target | Status |
+| :--- | :--- | :--- |
+| **Recorded Video Benchmark** | `sample_perimeter.mp4` | **PASSED** (150 frames, 20.1 FPS, 0 corruptions) |
+| **Live Test A: Webcam** | Laptop / USB Direct Device | **PENDING PHYSICAL TEST** |
+| **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **PENDING PHYSICAL TEST** |

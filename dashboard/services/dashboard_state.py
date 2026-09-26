@@ -54,9 +54,15 @@ class DashboardState:
     zone_status: Dict[str, ZoneStatusItem] = field(default_factory=dict)
     pipeline_errors: List[str] = field(default_factory=list)
 
+    # Source & connection status
+    source_type: str = "recorded"
+    source_val: str = "recordings/input/sample_perimeter.mp4"
+    connection_status: str = "STANDBY"  # "STANDBY", "CONNECTED", "FAILED"
+
     # Configuration limits
     max_recent_events: int = 50
     max_recent_snapshots: int = 8
+
 
     def update_from_pipeline_result(
         self,
