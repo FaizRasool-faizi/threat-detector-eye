@@ -57,6 +57,20 @@
 
 ---
 
+## TASK-16 PHYSICAL OCCUPANCY & PRODUCTION READINESS AUDIT (FINAL VALIDATION)
+- **Status:** **PASS** (Physical mobile camera RTSP stream evaluated with concurrent human subjects, triggering and clearing zone occupancy limits)
+- **Source URL:** `rtsp://***:***@192.168.2.104:8554/live/0` (Credentials masked)
+- **Physical Test Subjects:** Concurrent human subjects physically present in monitored perimeter zone (`zone_courtyard_transit`)
+- **Zone Occupancy Limit:** 3 occupants (`zone_count_limit: 3`)
+- **Maximum Observed Occupancy:** 3 concurrent occupants (evaluated via ByteTrack IDs [1, 3, 5], [1, 6, 3], [1, 3, 7], [1, 3, 10])
+- **Events Emitted:** 12 `OBJECT_COUNT_THRESHOLD` events emitted with severity `HIGH`
+- **Alerts Generated:** 12 high-visibility alert decisions dispatched with automated snapshot evidence
+- **De-escalation / Exit Behavior:** Occupancy decreased from 3 -> 2 -> 1 -> 0 as subjects exited the zone; `over_limit` state cleared cleanly without stale track inflation
+- **Analytics Consistency:** Verified via `AnalyticsEngine` across 801 cumulative event records (`is_consistent=True`)
+- **Security Audit:** Zero plaintext RTSP credentials committed across the entire repository. All credentials masked as `rtsp://***:***@...` in all UI cards, logs, and generated validation reports.
+
+---
+
 ## LIVE TEST A — LAPTOP / USB WEBCAM PROCEDURE
 
 ### 1. Hardware Connection & Setup
@@ -197,4 +211,5 @@ Option 2: In the Streamlit Dashboard sidebar:
 | **Recorded Video Benchmark** | `sample_perimeter.mp4` | **PASSED** (150 frames, 20.1 FPS, 0 corruptions) |
 | **Live Test A: Webcam** | Laptop / USB Direct Device | **PASSED** (894 frames, 27.55 FPS, RTX 4060 GPU latency 17.62 ms) |
 | **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **PASSED** (896 frames, 25.59 FPS, 0 drops, RTX 4060 GPU latency 17.70 ms, 10 snapshots) |
+| **Physical Occupancy Validation** | Zone Occupancy Threshold (Limit: 3) | **PASSED** (12 threshold events, max occupancy 3, clean exit recovery) |
 

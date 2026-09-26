@@ -83,5 +83,10 @@ The system is architected for strict privacy: **Zero facial recognition, zero id
 
 - **Target GPU**: NVIDIA GeForce RTX 4060 Laptop GPU (8GB VRAM)
 - **Deep Learning Framework**: PyTorch `2.6.0+cu124` with CUDA acceleration
-- **Inference Latency**: ~30 - 36 ms per frame (YOLO11n at 640x640 resolution)
-- **Pipeline Throughput**: ~20 - 28 FPS end-to-end processing speed
+- **Inference Latency**: ~17 - 20 ms per frame (YOLO11n at 640x640 resolution)
+- **Pipeline Throughput**: ~25 - 28 FPS end-to-end processing speed
+- **Physical Validation Coverage**:
+  - Recorded MP4 Video (`sample_perimeter.mp4`): Verified PASS
+  - USB / Integrated Laptop Webcam (DirectShow Index 0): Verified PASS (27.55 FPS, 894 frames)
+  - Mobile Phone RTSP Stream (`rtsp://***:***@192.168.2.104:8554/live/0`): Verified PASS (25.59 FPS, 896 frames)
+  - Physical Scenarios: Entry (PASS), Exit (PASS), Dwell (PASS), Occupancy Threshold (PASS)

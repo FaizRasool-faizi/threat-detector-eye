@@ -189,3 +189,14 @@ events:
 
 Validation checks are programmatically executed by `validate_all_configs()` in `src/utils/config_loader.py`.
 If invalid configuration values are supplied (such as `confidence_threshold > 1.0`, out-of-bounds normalized coordinates, or negative cooldowns), the system detects them immediately and reports structured validation error messages rather than silently continuing.
+
+---
+
+## 5. Credential Security & Network Streaming Configuration
+
+To prevent credential exposure in version control:
+- Never commit RTSP passwords or credentials into `settings.yaml`, reports, or source files.
+- The system supports loading credentials at runtime via the `RTSP_STREAM_URL` environment variable or direct CLI `--url` argument.
+- In `configs/settings.yaml`, generic templates such as `rtsp://192.168.1.100:8554/live` are maintained as non-sensitive placeholders.
+- The logging and reporting engines enforce automatic regex credential redaction, formatting all displayed and saved URLs as `rtsp://***:***@<host>:<port>/<path>`.
+- Zone occupancy evaluation operates across all active zones using the `zone_count_limit` threshold configured under `OBJECT_COUNT_THRESHOLD`. When concurrent tracked persons in a zone reach or exceed this limit, a `HIGH` severity alert is emitted with a 10.0s deduplication cooldown.
