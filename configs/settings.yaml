@@ -44,3 +44,21 @@ logging:
   flush_interval: 10
   append: true
   max_log_size_mb: 50
+
+analytics:
+  enabled: true
+  input:
+    csv: "logs/events.csv"
+    jsonl: "logs/events.json"
+    preferred_format: "jsonl"
+  output:
+    json: "outputs/reports/analytics_summary.json"
+    html: "outputs/reports/analytics_report.html"
+    zone_csv: "outputs/reports/zone_summary.csv"
+    event_csv: "outputs/reports/event_summary.csv"
+  timeline:
+    enabled: true
+    interval_seconds: 2.0
+  reporting:
+    include_empty_zones: true
+
