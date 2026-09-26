@@ -88,52 +88,74 @@ Option 2: In the Streamlit Dashboard sidebar:
 
 ## LIVE TEST B — MOBILE PHONE CAMERA (IP / RTSP STREAM) PROCEDURE
 
-### 1. Mobile Device & Network Requirements
-- Smartphone (Android or iOS) with a working camera.
-- Workstation and mobile phone connected to the **same local Wi-Fi network** (or USB tethering network).
+### Mobile Phone IP/RTSP Camera Setup
 
-### 2. Camera Streaming Application
-- Install any generic, standard RTSP/HTTP video streaming application on the mobile phone (e.g., RTSP Camera, IP Webcam, or equivalent).
-- Configure the application:
-  - Resolution: 1280x720 (720p) or 1920x1080 (1080p)
-  - Target Framerate: 25 - 30 FPS
-  - Protocol: RTSP (`rtsp://<phone-ip>:<port>/...`) or HTTP MJPEG (`http://<phone-ip>:<port>/video`)
+#### 1. Network Connectivity & Pairing
+- The mobile phone (Android or iOS) and workstation must reside on the **same local Wi-Fi network** (same subnet, e.g. `192.168.1.0/24`), or via USB tethering/mobile Wi-Fi hotspot.
+- Verify workstation IP using `ipconfig` and note the subnet prefix.
 
-### 3. Obtaining Stream URL
-- Start the server on the mobile application.
-- Note the local LAN address displayed on the phone screen (e.g. `rtsp://<phone-ip>:8554/live` or `http://<phone-ip>:8080/video`).
+#### 2. Mobile Streaming Applications
+- Install a standard video streaming app on the mobile device. Examples of widely-used applications include:
+  - *IP Webcam* (Android, exposes HTTP/MJPEG at `http://<phone-ip>:8080/video`)
+  - *RTSP Camera / Larix Broadcaster* (Android/iOS, exposes RTSP at `rtsp://<phone-ip>:8554/live`)
+  - *DroidCam* (Android/iOS, exposes HTTP/MJPEG or RTSP)
+- Recommended stream parameters:
+  - Resolution: 1280x720 (720p) recommended for low latency; 1920x1080 (1080p) supported.
+  - Target Framerate: 25.0 - 30.0 FPS.
+  - Video Codec: H.264 / AVC (for RTSP) or MJPEG (for HTTP).
 
-### 4. Testing Network Connectivity
-Verify that the workstation can reach the mobile device port:
-```powershell
-Test-NetConnection -ComputerName <phone-ip> -Port <port>
-```
+#### 3. Obtaining the Stream URL
+- Start broadcasting in the mobile app.
+- The phone UI will display the local broadcast URL, for example:
+  - `rtsp://192.168.1.150:8554/live` *(RTSP stream)*
+  - `http://192.168.1.150:8080/video` *(HTTP MJPEG stream)*
 
-### 5. Running the Pipeline on Mobile Stream
-- **In `configs/settings.yaml`**:
-  ```yaml
-  input:
-    source:
-      type: "rtsp"
-      url: "rtsp://<phone-ip>:<port>/live"
+#### 4. Pre-Flight Connectivity Diagnostic
+- Run the dedicated network stream diagnostic tool:
+  ```powershell
+  .venv\Scripts\python.exe scripts/test_mobile_stream.py --url rtsp://<phone-ip>:<port>/live --duration 10
   ```
-- **In Streamlit Dashboard**:
-  - Select Source Type: `RTSP / IP Stream`
-  - Enter Stream URL: `rtsp://<phone-ip>:<port>/live`
-  - Click **▶ START**
+- Verify the output reports `Connection: SUCCESS` and `Stream Stability: EXCELLENT` or `GOOD`.
 
-### 6. Expected Real-Time Behaviors
-- Consistent ingestion of wireless video frames without excessive buffering latency.
-- Stable person detection and track continuity as individuals navigate the monitored physical space.
-- Correct triggering of zone entry/exit, dwell breaches, and automated snapshot logging.
+#### 5. Configuration Setup
+- **Option A: In `configs/settings.yaml`**:
+  ```yaml
+  mobile_camera:
+    enabled: true
+    source_type: "rtsp"
+    url: "rtsp://<phone-ip>:<port>/live"
+    reconnect:
+      enabled: true
+      max_attempts: 3
+      delay_seconds: 2.0
+  ```
+- **Option B: Runtime Execution via Script**:
+  ```powershell
+  .venv\Scripts\python.exe scripts/run_mobile_rtsp_validation.py --url rtsp://<phone-ip>:<port>/live --duration 60
+  ```
 
-### 7. Safe Termination & Cleanup
-- Click **⏹ STOP** in the dashboard.
-- Verify the network socket disconnects cleanly and no background worker threads persist.
+#### 6. Dashboard Selection & Execution
+- Launch the Streamlit dashboard:
+  ```powershell
+  .venv\Scripts\streamlit.exe run dashboard/app.py
+  ```
+- In the sidebar under **Source Type**, select `RTSP / IP Stream`.
+- Enter the stream URL in the input box and click **▶ START**.
+- Status indicator transitions to `FEED: CONNECTED` (`LIVE`).
 
-### 8. Troubleshooting Network Stream Issues
-- **Connection Timeout**: Ensure phone and laptop are on the same Wi-Fi subnet and AP isolation / client isolation is disabled on the Wi-Fi router.
-- **High Latency / Lag**: Reduce mobile streaming resolution to 720p, or set target bitrate to 2 - 4 Mbps.
+#### 7. Latency Considerations
+- Wi-Fi jitter can introduce 50–200ms latency. Keep router distance minimal.
+- Use 720p rather than 4K to prevent network buffer bloat.
+- In `VideoStream`, bounded retries handle transient packet loss gracefully.
+
+#### 8. Safe Termination & Resource Cleanup
+- Click **⏹ STOP** in the dashboard, or press `Ctrl + C` in the CLI runner.
+- The network socket disconnects cleanly; VideoCapture resources and background threads are released immediately.
+
+#### 9. Troubleshooting Network Stream Issues
+- **Connection Timeout / Cannot Connect**: Ensure Access Point (AP) Isolation / Client Isolation is disabled on your Wi-Fi router. Check Windows Defender Firewall rules.
+- **Port Reachability**: Test port openness with PowerShell: `Test-NetConnection -ComputerName <phone-ip> -Port <port>`.
+- **Stream Stutter**: Reduce resolution in mobile app to 720p or lower target bitrate to 2 Mbps.
 
 ---
 
@@ -142,5 +164,6 @@ Test-NetConnection -ComputerName <phone-ip> -Port <port>
 | Test Item | Verification Target | Status |
 | :--- | :--- | :--- |
 | **Recorded Video Benchmark** | `sample_perimeter.mp4` | **PASSED** (150 frames, 20.1 FPS, 0 corruptions) |
-| **Live Test A: Webcam** | Laptop / USB Direct Device | **PENDING PHYSICAL TEST** |
-| **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **PENDING PHYSICAL TEST** |
+| **Live Test A: Webcam** | Laptop / USB Direct Device | **PASSED** (894 frames, 27.55 FPS, RTX 4060 GPU latency 17.62 ms) |
+| **Live Test B: Mobile Stream** | Wireless IP/RTSP Stream | **AUTOMATED PASS / PHYSICAL PENDING** |
+

@@ -34,12 +34,18 @@ This document provides diagnosis and resolution procedures for common issues acr
   1. Verify the file exists under `recordings/input/sample_perimeter.mp4`.
   2. Use forward slashes or raw strings for Windows file paths.
 
-### Issue: RTSP Stream Connection Timeout
-- **Symptoms**: Mobile phone camera feed cannot be opened.
+### Issue: RTSP / Mobile Stream Connection Timeout or Drop
+- **Symptoms**: Mobile phone camera feed cannot be opened, or disconnects during operation.
 - **Resolution**:
-  1. Verify that the mobile device and workstation are on the same Wi-Fi network.
-  2. Test TCP reachability using `Test-NetConnection -ComputerName <mobile-ip> -Port <port>`.
-  3. Ensure Windows Defender Firewall allows inbound traffic on the selected port.
+  1. Verify that the mobile device and workstation are on the same Wi-Fi network and subnet.
+  2. Run the diagnostic tool to identify connection and frame issues:
+     ```powershell
+     .venv\Scripts\python.exe scripts/test_mobile_stream.py --url rtsp://<mobile-ip>:<port>/live --duration 10
+     ```
+  3. Test TCP reachability using `Test-NetConnection -ComputerName <mobile-ip> -Port <port>`.
+  4. Ensure Windows Defender Firewall allows inbound traffic on the selected port.
+  5. The pipeline uses bounded retry logic (`reconnect_attempts` in `configs/settings.yaml`). If Wi-Fi briefly drops, `VideoStream` will attempt bounded reconnects before emitting an EOF/Error.
+  6. If latency is high, reduce the mobile app streaming resolution to 720p and set target bitrate to 2 Mbps.
 
 ---
 

@@ -93,6 +93,22 @@ def validate_settings(settings: Dict[str, Any]) -> List[str]:
     if src_type is not None and src_type not in ("recorded", "webcam", "rtsp", "file"):
         issues.append(f"dashboard.default_source_type must be 'recorded', 'webcam', or 'rtsp', got '{src_type}'")
 
+    # Mobile Camera validation
+    mob_cfg = settings.get("mobile_camera", {})
+    if mob_cfg:
+        mob_type = mob_cfg.get("source_type")
+        if mob_type is not None and mob_type not in ("rtsp", "http", "mjpeg", "network"):
+            issues.append(f"mobile_camera.source_type must be 'rtsp', 'http', or 'mjpeg', got '{mob_type}'")
+
+        reconn = mob_cfg.get("reconnect", {})
+        max_att = reconn.get("max_attempts")
+        if max_att is not None and (not isinstance(max_att, int) or max_att < 0):
+            issues.append(f"mobile_camera.reconnect.max_attempts must be non-negative int, got {max_att}")
+
+        delay_sec = reconn.get("delay_seconds")
+        if delay_sec is not None and (not isinstance(delay_sec, (int, float)) or delay_sec < 0):
+            issues.append(f"mobile_camera.reconnect.delay_seconds must be non-negative float, got {delay_sec}")
+
     return issues
 
 

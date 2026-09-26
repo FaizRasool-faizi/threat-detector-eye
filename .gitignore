@@ -44,6 +44,7 @@ outputs/reports/*
 !outputs/reports/.gitkeep
 !outputs/reports/task12_integration_report.json
 !outputs/reports/task13_webcam_live_report.json
+!outputs/reports/task14_rtsp_live_report.json
 logs/*.log
 logs/*.csv
 logs/*.json

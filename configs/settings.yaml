@@ -28,6 +28,18 @@ tracking:
 input:
   default_source: "recordings/input/sample_perimeter.mp4"
   fps_limit: null         # null for original speed, or float to throttle
+  reconnect_attempts: 3
+  reconnect_delay_seconds: 2.0
+
+mobile_camera:
+  enabled: false
+  source_type: "rtsp"     # "rtsp" or "http" (MJPEG)
+  url: "rtsp://192.168.1.100:8554/live"  # Generic template placeholder; configure with mobile IP/port
+  reconnect:
+    enabled: true
+    max_attempts: 3
+    delay_seconds: 2.0
+  timeout_seconds: 5.0
 
 outputs:
   video_output_dir: "outputs/videos"

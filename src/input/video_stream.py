@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import time
 from typing import Generator, Optional, Tuple, Union
 import cv2
 import numpy as np
@@ -27,16 +28,20 @@ class VideoStream:
 
     def __init__(
         self,
-        source: Union[str, int, Path],
+        source: Union[str, int, Path, dict],
         skip_frames: int = 0,
         target_fps: Optional[float] = None,
+        reconnect_attempts: int = 0,
+        reconnect_delay_seconds: float = 1.0,
     ) -> None:
         """Initialize video stream.
 
         Args:
-            source: Path to video file, camera index (e.g. 0), or stream URL.
+            source: Path to video file, camera index (e.g. 0), stream URL, or source config dict.
             skip_frames: Number of frames to skip between yields (0 = every frame).
             target_fps: Optional target FPS to throttle reading speed.
+            reconnect_attempts: Maximum retry attempts on live stream disconnection (0 = disabled).
+            reconnect_delay_seconds: Delay in seconds between reconnection attempts.
 
         Raises:
             FileNotFoundError: If a file path is provided but does not exist.
@@ -45,6 +50,8 @@ class VideoStream:
         self.raw_source = source
         self.skip_frames = max(0, skip_frames)
         self.target_fps = target_fps
+        self.reconnect_attempts = max(0, reconnect_attempts)
+        self.reconnect_delay_seconds = max(0.0, reconnect_delay_seconds)
         self.resolved_source, self.is_live = self._resolve_source(source)
 
         self._cap = cv2.VideoCapture(self.resolved_source)
@@ -81,11 +88,14 @@ class VideoStream:
     def _resolve_source(self, source: Union[str, int, Path, dict]) -> Tuple[Union[str, int], bool]:
         """Resolve the source to a typed OpenCV parameter and detect if it is a live stream."""
         if isinstance(source, dict):
-            src_type = str(source.get("type", "file")).lower()
+            src_type = str(source.get("type", source.get("source_type", "file"))).lower()
             if src_type in ("webcam", "camera"):
                 return int(source.get("device_index", 0)), True
-            elif src_type in ("rtsp", "network", "url", "stream"):
-                return str(source.get("url", "")).strip(), True
+            elif src_type in ("rtsp", "network", "url", "stream", "http", "mjpeg"):
+                url = str(source.get("url", "")).strip()
+                if not url:
+                    raise ValueError("RTSP/network stream source requires a non-empty 'url'")
+                return url, True
             else:
                 source = source.get("path", "")
 
@@ -93,6 +103,8 @@ class VideoStream:
             return source, True
 
         source_str = str(source).strip()
+        if not source_str:
+            raise ValueError("Video source string cannot be empty")
 
         # Check for numeric camera index represented as string
         if source_str.isdigit():
@@ -161,6 +173,30 @@ class VideoStream:
             is_live=self.is_live,
         )
 
+    def _attempt_reconnect(self) -> bool:
+        """Attempt bounded reconnection to live video source (e.g. RTSP disconnect)."""
+        if not self.is_live or self.reconnect_attempts <= 0:
+            return False
+
+        for _ in range(self.reconnect_attempts):
+            if self.reconnect_delay_seconds > 0:
+                time.sleep(self.reconnect_delay_seconds)
+            if self._cap is not None:
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
+                self._cap = None
+            try:
+                self._cap = cv2.VideoCapture(self.resolved_source)
+                if self._cap.isOpened():
+                    ret, test_frame = self._cap.read()
+                    if ret and test_frame is not None and getattr(test_frame, "size", 0) > 0:
+                        return True
+            except Exception:
+                pass
+        return False
+
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
         """Read a single frame from the stream.
 
@@ -168,11 +204,28 @@ class VideoStream:
             Tuple of (success_boolean, frame_ndarray_or_None).
         """
         if not self.is_opened:
-            return False, None
+            if self.is_live and self.reconnect_attempts > 0:
+                if not self._attempt_reconnect():
+                    return False, None
+            else:
+                return False, None
 
         ret, frame = self._cap.read()
-        if not ret or frame is None:
-            return False, None
+        if not ret or frame is None or getattr(frame, "size", 0) == 0:
+            if self.is_live and self.reconnect_attempts > 0:
+                if self._attempt_reconnect():
+                    ret, frame = self._cap.read()
+                    if not ret or frame is None or getattr(frame, "size", 0) == 0:
+                        return False, None
+                else:
+                    return False, None
+            else:
+                return False, None
+
+        # Validate 3-channel frame format
+        if hasattr(frame, "shape"):
+            if len(frame.shape) != 3 or frame.shape[2] != 3:
+                return False, None
 
         self._current_frame_index += 1
         return True, frame
@@ -238,11 +291,26 @@ class VideoStream:
 
         target_fps = input_cfg.get("fps_limit")
 
+        reconnect_attempts = input_cfg.get("reconnect_attempts", 0)
+        reconnect_delay = input_cfg.get("reconnect_delay_seconds", 1.0)
+        mob_cfg = settings.get("mobile_camera", {})
+        if mob_cfg.get("reconnect", {}).get("enabled", False):
+            reconnect_attempts = mob_cfg.get("reconnect", {}).get("max_attempts", reconnect_attempts)
+            reconnect_delay = mob_cfg.get("reconnect", {}).get("delay_seconds", reconnect_delay)
+
         # Allow kwargs to override
         final_source = kwargs.pop("source", source)
         final_target_fps = kwargs.pop("target_fps", target_fps)
+        final_reconnect_attempts = kwargs.pop("reconnect_attempts", reconnect_attempts)
+        final_reconnect_delay = kwargs.pop("reconnect_delay_seconds", reconnect_delay)
 
-        return cls(source=final_source, target_fps=final_target_fps, **kwargs)
+        return cls(
+            source=final_source,
+            target_fps=final_target_fps,
+            reconnect_attempts=final_reconnect_attempts,
+            reconnect_delay_seconds=final_reconnect_delay,
+            **kwargs,
+        )
 
     def __enter__(self) -> "VideoStream":
         return self
