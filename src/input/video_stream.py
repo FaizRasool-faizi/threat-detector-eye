@@ -54,11 +54,24 @@ class VideoStream:
 
         # Extract and sanitize video properties
         raw_fps = self._cap.get(cv2.CAP_PROP_FPS)
-        self._fps = float(raw_fps) if raw_fps and raw_fps > 0 else 25.0
-        self._width = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        self._height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        raw_count = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        self._frame_count = max(-1, raw_count) if not self.is_live else -1
+        try:
+            val_fps = float(raw_fps)
+            self._fps = val_fps if val_fps > 0 else 25.0
+        except (TypeError, ValueError):
+            self._fps = 25.0
+
+        try:
+            self._width = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            self._height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        except (TypeError, ValueError):
+            self._width = 640
+            self._height = 480
+
+        try:
+            raw_count = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            self._frame_count = max(-1, raw_count) if not self.is_live else -1
+        except (TypeError, ValueError):
+            self._frame_count = -1 if self.is_live else 0
 
         self._duration = (
             (self._frame_count / self._fps) if (self._frame_count > 0 and self._fps > 0) else 0.0

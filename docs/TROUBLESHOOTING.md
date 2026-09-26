@@ -25,7 +25,8 @@ This document provides diagnosis and resolution procedures for common issues acr
 - **Symptoms**: Pipeline fails to initialize webcam.
 - **Resolution**:
   1. Check if another program (e.g. Teams, Zoom, Chrome, Camera app) is currently using the camera. Only one application can access the webcam device simultaneously on Windows.
-  2. Check if the camera device index is `1` instead of `0` (common when an external USB webcam is connected alongside an integrated laptop webcam).
+  2. Check if the camera device index is `1` or `2` instead of `0` (common when an external USB webcam is connected alongside an integrated laptop webcam).
+  3. Ensure camera privacy access is enabled under Windows Settings -> Privacy & Security -> Camera.
 
 ### Issue: `FileNotFoundError: Video file not found at: ...`
 - **Symptoms**: Pipeline cannot locate recorded video.
