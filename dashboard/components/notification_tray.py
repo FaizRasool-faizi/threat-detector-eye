@@ -57,39 +57,18 @@ def render_notification_tray(
             ack_status = "✓ Read" if is_acked else "⚠️ New"
             ack_col = "#22c55e" if is_acked else "#ef4444"
 
-            st.markdown(
-                f"""
-                <div style="
-                    background: #0f172a;
-                    border: 1px solid #334155;
-                    border-left: 4px solid {sev_col};
-                    border-radius: 6px;
-                    padding: 10px 12px;
-                    margin-bottom: 8px;
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                ">
-                    <div>
-                        <div style="font-weight: 700; font-size: 13px; color: #f8fafc;">
-                            {title}
-                        </div>
-                        <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">
-                            📍 {zname} &nbsp;|&nbsp; 🕒 {t_str}
-                        </div>
-                    </div>
-                    <div>
-                        <span style="
-                            font-size: 11px;
-                            font-weight: 700;
-                            color: {ack_col};
-                            background: rgba(255,255,255,0.05);
-                            padding: 2px 6px;
-                            border-radius: 4px;
-                            border: 1px solid {ack_col};
-                        ">{ack_status}</span>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            notif_html = (
+                f'<div style="background: #0f172a; border: 1px solid #334155; '
+                f'border-left: 4px solid {sev_col}; border-radius: 6px; padding: 10px 12px; '
+                f'margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">'
+                f'<div>'
+                f'<div style="font-weight: 700; font-size: 13px; color: #f8fafc;">{title}</div>'
+                f'<div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">📍 {zname} &nbsp;|&nbsp; 🕒 {t_str}</div>'
+                f'</div>'
+                f'<div>'
+                f'<span style="font-size: 11px; font-weight: 700; color: {ack_col}; background: rgba(255,255,255,0.05); '
+                f'padding: 2px 6px; border-radius: 4px; border: 1px solid {ack_col};">{ack_status}</span>'
+                f'</div>'
+                f'</div>'
             )
+            st.markdown(notif_html, unsafe_allow_html=True)

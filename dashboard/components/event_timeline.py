@@ -62,50 +62,31 @@ def render_event_timeline(
         human_title = f"{info['icon']} {info['title']}"
         sev_color = get_severity_color(sev)
 
-        timeline_html += f"""
-        <div style="
-            background: #1e293b;
-            border-left: 4px solid {sev_color};
-            border-top: 1px solid #334155;
-            border-right: 1px solid #334155;
-            border-bottom: 1px solid #334155;
-            border-radius: 6px;
-            padding: 10px 14px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 8px;
-        ">
-            <div style="display: flex; align-items: center; gap: 12px;">
-                <span style="font-size: 16px;">{info['icon']}</span>
-                <div>
-                    <div style="font-weight: 700; font-size: 14px; color: #f8fafc;">
-                        {info['title']}
-                    </div>
-                    <div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">
-                        📍 Zone: <strong style="color: #cbd5e1;">{zname}</strong>
-                        {' &nbsp;|&nbsp; Track ' + tid if tid != '-' else ''}
-                        {' &nbsp;|&nbsp; ' + msg if msg else ''}
-                    </div>
-                </div>
-            </div>
-            <div style="text-align: right;">
-                <span style="
-                    background: rgba(255,255,255,0.06);
-                    color: {sev_color};
-                    border: 1px solid {sev_color};
-                    padding: 2px 8px;
-                    border-radius: 4px;
-                    font-size: 11px;
-                    font-weight: 700;
-                ">{sev}</span>
-                <div style="font-size: 11px; color: #64748b; margin-top: 4px;">
-                    🕒 {ts}
-                </div>
-            </div>
-        </div>
-        """
+        item_track = f' &nbsp;|&nbsp; Track {tid}' if tid != '-' else ''
+        item_msg = f' &nbsp;|&nbsp; {msg}' if msg else ''
+
+        timeline_html += (
+            f'<div style="background: #1e293b; border-left: 4px solid {sev_color}; '
+            f'border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; '
+            f'border-radius: 6px; padding: 10px 14px; display: flex; justify-content: space-between; '
+            f'align-items: center; flex-wrap: wrap; gap: 8px;">'
+            f'<div style="display: flex; align-items: center; gap: 12px;">'
+            f'<span style="font-size: 16px;">{info["icon"]}</span>'
+            f'<div>'
+            f'<div style="font-weight: 700; font-size: 14px; color: #f8fafc;">{info["title"]}</div>'
+            f'<div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">'
+            f'📍 Zone: <strong style="color: #cbd5e1;">{zname}</strong>'
+            f'{item_track}{item_msg}'
+            f'</div>'
+            f'</div>'
+            f'</div>'
+            f'<div style="text-align: right;">'
+            f'<span style="background: rgba(255,255,255,0.06); color: {sev_color}; border: 1px solid {sev_color}; '
+            f'padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">{sev}</span>'
+            f'<div style="font-size: 11px; color: #64748b; margin-top: 4px;">🕒 {ts}</div>'
+            f'</div>'
+            f'</div>'
+        )
 
     timeline_html += "</div>"
     ctx.markdown(timeline_html, unsafe_allow_html=True)

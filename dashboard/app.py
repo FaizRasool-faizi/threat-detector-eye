@@ -9,6 +9,10 @@ audio alerts, and operational analytics.
 from pathlib import Path
 import sys
 import time
+import warnings
+
+# Suppress minor Streamlit deprecation warnings
+warnings.filterwarnings("ignore")
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -214,11 +218,24 @@ def main() -> None:
     state.source_val = str(source_val)
 
     # ---------------------------------------------------------
+    # PROCESS ACTIVE FRAME BEFORE RENDERING
+    # ---------------------------------------------------------
+    if st.session_state.is_running and st.session_state.pipeline_service is not None:
+        pipeline: PipelineService = st.session_state.pipeline_service
+        frame_result = pipeline.process_frame()
+        if frame_result is not None:
+            state.update_from_pipeline_result(frame_result, events_cfg)
+        else:
+            state.running = False
+            state.completed = True
+            st.session_state.is_running = False
+            pipeline.close()
+
+    # ---------------------------------------------------------
     # MAIN DASHBOARD VIEW
     # ---------------------------------------------------------
     # 1. Top Enterprise SOC Header
-    header_placeholder = st.empty()
-    render_header(state, header_placeholder)
+    render_header(state)
 
     # 2. Audio Chime Controller (Plays sound if new alert triggered)
     render_audio_controller(state)
@@ -231,8 +248,7 @@ def main() -> None:
             st.error(f"⚠️ {err}")
 
     # 4. Top Operational Summary KPI Cards
-    summary_placeholder = st.empty()
-    render_summary_cards(state, summary_placeholder)
+    render_summary_cards(state)
 
     st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
 
@@ -248,20 +264,16 @@ def main() -> None:
         col_video, col_alerts = st.columns([7, 5])
 
         with col_video:
-            video_placeholder = st.empty()
-            render_live_monitor(state, video_placeholder)
+            render_live_monitor(state)
 
         with col_alerts:
-            alerts_placeholder = st.empty()
-            render_alert_center(state, alerts_placeholder)
+            render_alert_center(state)
 
         st.markdown("---")
-        zones_placeholder = st.empty()
-        render_zone_panel(state, zones_placeholder)
+        render_zone_panel(state)
 
         st.markdown("---")
-        timeline_placeholder = st.empty()
-        render_event_timeline(state, timeline_placeholder)
+        render_event_timeline(state)
 
     with tab_evidence:
         render_evidence_viewer(state)
@@ -272,35 +284,10 @@ def main() -> None:
     with tab_health:
         render_system_health(state, settings=settings)
 
-    # ---------------------------------------------------------
-    # CONTINUOUS FRAME PROCESSING CYCLE
-    # ---------------------------------------------------------
-    if st.session_state.is_running and st.session_state.pipeline_service is not None:
-        pipeline: PipelineService = st.session_state.pipeline_service
-
-        frame_result = pipeline.process_frame()
-        if frame_result is not None:
-            # Update state with frame results
-            state.update_from_pipeline_result(frame_result, events_cfg)
-
-            # Re-render dynamic active components
-            render_header(state, header_placeholder)
-            render_summary_cards(state, summary_placeholder)
-            render_live_monitor(state, video_placeholder)
-            render_alert_center(state, alerts_placeholder)
-            render_zone_panel(state, zones_placeholder)
-            render_event_timeline(state, timeline_placeholder)
-
-            # Trigger next frame step smoothly
-            time.sleep(0.01)
-            st.rerun()
-        else:
-            # Stream EOF reached or ended
-            state.running = False
-            state.completed = True
-            st.session_state.is_running = False
-            pipeline.close()
-            st.rerun()
+    # Continuous frame loop
+    if st.session_state.is_running:
+        time.sleep(0.01)
+        st.rerun()
 
 
 if __name__ == "__main__":

@@ -85,31 +85,24 @@ def render_alert_center(
                 else f'<span style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid #ef4444; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">⚠️ NEW ALERT</span>'
             )
 
-            card_html = f"""
-            <div style="
-                background: {card_bg};
-                border: 1px solid #334155;
-                border-left: 5px solid {sev_color};
-                opacity: {border_opacity};
-                border-radius: 8px;
-                padding: 14px 16px;
-                margin-bottom: 12px;
-                box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-            ">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                    <span style="font-weight: 700; font-size: 14px; color: {sev_color};">{human_sev}</span>
-                    <div style="display: flex; gap: 8px; align-items: center;">
-                        {status_badge}
-                        <span style="font-size: 12px; color: #94a3b8;">🕒 {ts_str}</span>
-                    </div>
-                </div>
-                <div style="font-size: 16px; font-weight: 700; color: #f8fafc; margin-bottom: 4px;">{human_title}</div>
-                <div style="font-size: 13px; color: #cbd5e1; margin-bottom: 8px;">{msg or disp_info['description']}</div>
-                <div style="font-size: 12px; color: #94a3b8;">
-                    📍 <strong>Location:</strong> {zname}
-                </div>
-            </div>
-            """
+            card_html = (
+                f'<div style="background: {card_bg}; border: 1px solid #334155; '
+                f'border-left: 5px solid {sev_color}; opacity: {border_opacity}; border-radius: 8px; '
+                f'padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">'
+                f'<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">'
+                f'<span style="font-weight: 700; font-size: 14px; color: {sev_color};">{human_sev}</span>'
+                f'<div style="display: flex; gap: 8px; align-items: center;">'
+                f'{status_badge}'
+                f'<span style="font-size: 12px; color: #94a3b8;">🕒 {ts_str}</span>'
+                f'</div>'
+                f'</div>'
+                f'<div style="font-size: 16px; font-weight: 700; color: #f8fafc; margin-bottom: 4px;">{human_title}</div>'
+                f'<div style="font-size: 13px; color: #cbd5e1; margin-bottom: 8px;">{msg or disp_info["description"]}</div>'
+                f'<div style="font-size: 12px; color: #94a3b8;">'
+                f'📍 <strong>Location:</strong> {zname}'
+                f'</div>'
+                f'</div>'
+            )
             st.markdown(card_html, unsafe_allow_html=True)
 
             # Actions row for this alert
