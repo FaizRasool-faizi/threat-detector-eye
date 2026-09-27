@@ -56,30 +56,17 @@ def render_live_monitor(
             caption=f"Camera Feed ({w}x{h}) | People Visible: {state.active_track_count} | Frame: {state.frame_index}",
         )
     else:
-        # High quality standby placeholder
-        placeholder = np.full((450, 720, 3), 15, dtype=np.uint8)
-        # Subtle grid pattern
-        placeholder[::30, :, :] = 25
-        placeholder[:, ::30, :] = 25
-
-        cv2.putText(
-            placeholder,
-            "PERIMETER MONITORING SYSTEM",
-            (140, 200),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.85,
-            (200, 210, 220),
-            2,
-            cv2.LINE_AA,
+        # Sleek CSS Standby Surveillance Console
+        standby_html = (
+            '<div style="background: #0f172a; border: 2px dashed #334155; border-radius: 8px; '
+            'min-height: 380px; display: flex; flex-direction: column; align-items: center; '
+            'justify-content: center; color: #94a3b8; text-align: center; padding: 30px;">'
+            '<div style="font-size: 48px; margin-bottom: 12px;">📹</div>'
+            '<div style="font-size: 18px; font-weight: 700; color: #f8fafc; margin-bottom: 6px;">'
+            'CAMERA SURVEILLANCE STANDBY</div>'
+            '<div style="font-size: 13px; color: #64748b; max-width: 440px; line-height: 1.5;">'
+            'Select a camera source in the sidebar and click <strong style="color: #38bdf8;">▶ START</strong> '
+            'to begin real-time surveillance, threat detection, and perimeter zone monitoring.</div>'
+            '</div>'
         )
-        cv2.putText(
-            placeholder,
-            "Select camera source in sidebar and click START to begin live monitoring",
-            (110, 240),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.50,
-            (120, 140, 160),
-            1,
-            cv2.LINE_AA,
-        )
-        ctx.image(placeholder, channels="BGR", use_container_width=True)
+        ctx.markdown(standby_html, unsafe_allow_html=True)

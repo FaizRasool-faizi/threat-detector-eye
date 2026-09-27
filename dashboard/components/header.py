@@ -74,92 +74,42 @@ def render_header(
 
     now_time = datetime.now().strftime("%I:%M:%S %p")
 
-    header_html = f"""
-    <div style="
-        background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 16px 20px;
-        margin-bottom: 16px;
-        color: #f8fafc;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
-    ">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-            <div style="display: flex; align-items: center; gap: 14px;">
-                <div style="
-                    background: #1e3a8a;
-                    color: #60a5fa;
-                    padding: 10px 14px;
-                    border-radius: 8px;
-                    font-size: 22px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                ">🛡️</div>
-                <div>
-                    <div style="font-size: 20px; font-weight: 800; letter-spacing: 0.5px; color: #f8fafc;">
-                        PERIMETER AWARENESS
-                        <span style="font-size: 13px; font-weight: 500; color: #94a3b8; margin-left: 6px;">
-                            SECURITY OPERATIONS CENTER
-                        </span>
-                    </div>
-                    <div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">
-                        Source: <strong style="color: #cbd5e1;">{source_type_label}</strong> &nbsp;|&nbsp;
-                        Target: <code style="color: #38bdf8; background: rgba(56,189,248,0.1); padding: 2px 6px; border-radius: 4px;">{clean_source}</code>
-                    </div>
-                </div>
-            </div>
-
-            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <div style="
-                    background: rgba(15, 23, 42, 0.6);
-                    border: 1px solid #334155;
-                    padding: 6px 12px;
-                    border-radius: 6px;
-                    font-size: 12px;
-                ">
-                    <span style="color: #94a3b8; font-weight: 600;">SYSTEM:</span>
-                    <span style="color: {sys_color}; font-weight: 700; margin-left: 4px;">{sys_icon} {sys_status}</span>
-                </div>
-
-                <div style="
-                    background: rgba(15, 23, 42, 0.6);
-                    border: 1px solid #334155;
-                    padding: 6px 12px;
-                    border-radius: 6px;
-                    font-size: 12px;
-                ">
-                    <span style="color: #94a3b8; font-weight: 600;">CAMERA:</span>
-                    <span style="color: {cam_color}; font-weight: 700; margin-left: 4px;">{cam_icon} {cam_status}</span>
-                </div>
-
-                <div style="
-                    background: rgba(15, 23, 42, 0.6);
-                    border: 1px solid #334155;
-                    padding: 6px 12px;
-                    border-radius: 6px;
-                    font-size: 12px;
-                    color: #cbd5e1;
-                ">
-                    🕒 <strong>{now_time}</strong>
-                </div>
-
-                <div style="
-                    background: {notif_badge_col};
-                    color: #ffffff;
-                    padding: 6px 12px;
-                    border-radius: 6px;
-                    font-size: 12px;
-                    font-weight: 700;
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                ">
-                    <span>🔔</span>
-                    <span>{unread_count} Unread</span>
-                </div>
-            </div>
-        </div>
-    </div>
-    """
+    header_html = (
+        f'<div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); '
+        f'border: 1px solid #334155; border-radius: 8px; padding: 16px 20px; margin-bottom: 16px; '
+        f'color: #f8fafc; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);">'
+        f'<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">'
+        f'<div style="display: flex; align-items: center; gap: 14px;">'
+        f'<div style="background: #1e3a8a; color: #60a5fa; padding: 10px 14px; border-radius: 8px; '
+        f'font-size: 22px; display: flex; align-items: center; justify-content: center;">🛡️</div>'
+        f'<div>'
+        f'<div style="font-size: 20px; font-weight: 800; letter-spacing: 0.5px; color: #f8fafc;">'
+        f'PERIMETER AWARENESS '
+        f'<span style="font-size: 13px; font-weight: 500; color: #94a3b8; margin-left: 6px;">SECURITY OPERATIONS CENTER</span>'
+        f'</div>'
+        f'<div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">'
+        f'Source: <strong style="color: #cbd5e1;">{source_type_label}</strong> &nbsp;|&nbsp; '
+        f'Target: <code style="color: #38bdf8; background: rgba(56,189,248,0.1); padding: 2px 6px; border-radius: 4px;">{clean_source}</code>'
+        f'</div>'
+        f'</div>'
+        f'</div>'
+        f'<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">'
+        f'<div style="background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; font-size: 12px;">'
+        f'<span style="color: #94a3b8; font-weight: 600;">SYSTEM:</span> '
+        f'<span style="color: {sys_color}; font-weight: 700; margin-left: 4px;">{sys_icon} {sys_status}</span>'
+        f'</div>'
+        f'<div style="background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; font-size: 12px;">'
+        f'<span style="color: #94a3b8; font-weight: 600;">CAMERA:</span> '
+        f'<span style="color: {cam_color}; font-weight: 700; margin-left: 4px;">{cam_icon} {cam_status}</span>'
+        f'</div>'
+        f'<div style="background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; font-size: 12px; color: #cbd5e1;">'
+        f'🕒 <strong>{now_time}</strong>'
+        f'</div>'
+        f'<div style="background: {notif_badge_col}; color: #ffffff; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px;">'
+        f'<span>🔔</span><span>{unread_count} Unread</span>'
+        f'</div>'
+        f'</div>'
+        f'</div>'
+        f'</div>'
+    )
     ctx.markdown(header_html, unsafe_allow_html=True)
