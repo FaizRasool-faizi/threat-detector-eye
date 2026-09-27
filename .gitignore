@@ -47,6 +47,7 @@ outputs/reports/*
 !outputs/reports/task14_rtsp_live_report.json
 !outputs/reports/task15_mobile_rtsp_e2e_report.json
 !outputs/reports/task16_final_validation_report.json
+!outputs/reports/task17_dashboard_validation_report.json
 logs/*.log
 logs/*.csv
 logs/*.json

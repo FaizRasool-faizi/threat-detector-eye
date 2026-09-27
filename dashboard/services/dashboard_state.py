@@ -54,6 +54,13 @@ class DashboardState:
     zone_status: Dict[str, ZoneStatusItem] = field(default_factory=dict)
     pipeline_errors: List[str] = field(default_factory=list)
 
+    # Professional Alert Center & Notification Lifecycle
+    notifications: List[Dict[str, Any]] = field(default_factory=list)
+    acknowledged_alert_ids: set = field(default_factory=set)
+    sound_enabled: bool = True
+    pending_audio_severity: Optional[str] = None
+    _seen_notification_keys: set = field(default_factory=set)
+
     # Source & connection status
     source_type: str = "recorded"
     source_val: str = "recordings/input/sample_perimeter.mp4"
@@ -62,6 +69,44 @@ class DashboardState:
     # Configuration limits
     max_recent_events: int = 50
     max_recent_snapshots: int = 8
+    max_notifications: int = 30
+
+    @property
+    def unread_notification_count(self) -> int:
+        """Count of unacknowledged notifications."""
+        return sum(1 for n in self.notifications if not n.get("acknowledged", False))
+
+    def acknowledge_alert(self, alert_id: str) -> None:
+        """Acknowledge a specific alert by ID."""
+        self.acknowledged_alert_ids.add(alert_id)
+        now_str = datetime.now().strftime("%I:%M:%S %p")
+        for n in self.notifications:
+            if n.get("id") == alert_id:
+                n["acknowledged"] = True
+                n["ack_time"] = now_str
+        for a in self.current_alerts:
+            if a.get("id") == alert_id:
+                a["acknowledged"] = True
+                a["ack_time"] = now_str
+
+    def acknowledge_all(self) -> None:
+        """Acknowledge all current alerts and notifications."""
+        now_str = datetime.now().strftime("%I:%M:%S %p")
+        for n in self.notifications:
+            self.acknowledged_alert_ids.add(n["id"])
+            n["acknowledged"] = True
+            n["ack_time"] = now_str
+        for a in self.current_alerts:
+            if "id" in a:
+                self.acknowledged_alert_ids.add(a["id"])
+            a["acknowledged"] = True
+            a["ack_time"] = now_str
+
+    def consume_pending_audio(self) -> Optional[str]:
+        """Consume pending audio trigger for the current frame."""
+        sev = self.pending_audio_severity
+        self.pending_audio_severity = None
+        return sev if self.sound_enabled else None
 
 
     def update_from_pipeline_result(
@@ -109,17 +154,38 @@ class DashboardState:
             self.total_events += 1
             if ad.alert_triggered:
                 self.total_alerts += 1
+                alert_id = f"alt_{ad.frame_idx}_{ad.event.event_type}_{ad.event.zone_id}_{ad.event.track_id or 'all'}"
+                is_acked = alert_id in self.acknowledged_alert_ids
+                now_str = datetime.now().strftime("%I:%M:%S %p")
+
                 alert_dict = {
+                    "id": alert_id,
                     "severity": ad.severity,
                     "event_type": ad.event.event_type,
-                    "zone_name": ad.event.zone_name,
+                    "zone_name": ad.event.zone_name or ad.event.zone_id,
+                    "zone_id": ad.event.zone_id,
                     "track_id": ad.event.track_id,
                     "timestamp": ad.timestamp,
+                    "time_str": now_str,
                     "frame_idx": ad.frame_idx,
                     "message": ad.message,
                     "color": ad.severity_color,
+                    "snapshot_path": ad.snapshot_path,
+                    "acknowledged": is_acked,
+                    "ack_time": None,
                 }
                 new_active_alerts.append(alert_dict)
+
+                # Add to notifications tray if not seen
+                if alert_id not in self._seen_notification_keys:
+                    self._seen_notification_keys.add(alert_id)
+                    self.notifications.insert(0, dict(alert_dict))
+                    if len(self.notifications) > self.max_notifications:
+                        self.notifications = self.notifications[: self.max_notifications]
+
+                    # Trigger audio alert if enabled
+                    if ad.severity in ("HIGH", "MEDIUM") and self.sound_enabled:
+                        self.pending_audio_severity = ad.severity
 
             if ad.snapshot_requested and ad.snapshot_path:
                 self.total_snapshots += 1
@@ -208,3 +274,7 @@ class DashboardState:
         self.recent_events.clear()
         self.zone_status.clear()
         self.pipeline_errors.clear()
+        self.notifications.clear()
+        self.acknowledged_alert_ids.clear()
+        self._seen_notification_keys.clear()
+        self.pending_audio_severity = None
