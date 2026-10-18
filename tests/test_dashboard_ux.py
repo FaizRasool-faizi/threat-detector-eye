@@ -321,3 +321,118 @@ def test_9_analytics_data_structures_compatibility():
     zone_rows = [zm.zone_name for zm in zone_items]
     assert "Perimeter A" in zone_rows
 
+
+def test_10_subject_journey_and_dwell_ledger():
+    """10. Verify subject entry, exit, live dwell calculation, and loitering status."""
+    from src.zones.zone_manager import ZoneEvaluationResult, ZoneOccupancy
+
+    state = DashboardState()
+
+    # Frame 1: Person 1 enters restricted zone
+    ev_enter = PerimeterEvent(
+        timestamp=10.0,
+        frame_idx=100,
+        event_type="OBJECT_ENTERED_ZONE",
+        severity="MEDIUM",
+        zone_id="zone_restricted_building",
+        zone_name="Restricted Facility Boundary",
+        track_id=1,
+    )
+    occ1 = ZoneOccupancy(
+        zone_id="zone_restricted_building",
+        zone_name="Restricted Facility Boundary",
+        color=(0, 0, 255),
+        active=True,
+        occupancy_count=1,
+        active_track_ids=[1],
+    )
+    eval1 = ZoneEvaluationResult(frame_idx=100, frame_width=100, frame_height=100, zone_occupancies={"zone_restricted_building": occ1})
+
+    class MockF1:
+        frame_idx = 100
+        timestamp = 10.0
+        fps = 25.0
+        inference_latency_ms = 15.0
+        active_track_count = 1
+        annotated_frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        events = [ev_enter]
+        alerts = []
+        zone_evaluation = eval1
+
+    state.update_from_pipeline_result(MockF1())
+
+    assert len(state.subject_journeys) == 1
+    sess = state.subject_journeys[0]
+    assert sess["track_id"] == 1
+    assert sess["is_restricted"] is True
+    assert sess["active"] is True
+    assert sess["dwell_limit"] == 5.0
+
+    # Frame 2: Person 1 dwells past 5 seconds (timestamp 18.0)
+    ev_dwell = PerimeterEvent(
+        timestamp=18.0,
+        frame_idx=180,
+        event_type="OBJECT_PRESENT_TOO_LONG",
+        severity="HIGH",
+        zone_id="zone_restricted_building",
+        zone_name="Restricted Facility Boundary",
+        track_id=1,
+        details={"dwell_duration_seconds": 8.0, "threshold_seconds": 5.0},
+    )
+    eval2 = ZoneEvaluationResult(frame_idx=180, frame_width=100, frame_height=100, zone_occupancies={"zone_restricted_building": occ1})
+
+    class MockF2:
+        frame_idx = 180
+        timestamp = 18.0
+        fps = 25.0
+        inference_latency_ms = 15.0
+        active_track_count = 1
+        annotated_frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        events = [ev_dwell]
+        alerts = []
+        zone_evaluation = eval2
+
+    state.update_from_pipeline_result(MockF2())
+    assert sess["dwell_exceeded"] is True
+    assert "LOITERING" in sess["status"]
+    assert sess["dwell_seconds"] == 8.0
+
+    # Frame 3: Person 1 exits restricted zone
+    ev_exit = PerimeterEvent(
+        timestamp=22.0,
+        frame_idx=220,
+        event_type="OBJECT_LEFT_ZONE",
+        severity="LOW",
+        zone_id="zone_restricted_building",
+        zone_name="Restricted Facility Boundary",
+        track_id=1,
+        details={"total_dwell_seconds": 12.0},
+    )
+    occ_empty = ZoneOccupancy(
+        zone_id="zone_restricted_building",
+        zone_name="Restricted Facility Boundary",
+        color=(0, 0, 255),
+        active=True,
+        occupancy_count=0,
+        active_track_ids=[],
+    )
+    eval3 = ZoneEvaluationResult(frame_idx=220, frame_width=100, frame_height=100, zone_occupancies={"zone_restricted_building": occ_empty})
+
+    class MockF3:
+        frame_idx = 220
+        timestamp = 22.0
+        fps = 25.0
+        inference_latency_ms = 15.0
+        active_track_count = 0
+        annotated_frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        events = [ev_exit]
+        alerts = []
+        zone_evaluation = eval3
+
+    state.update_from_pipeline_result(MockF3())
+    assert sess["active"] is False
+    assert sess["exit_clock"] != "Active (Inside)"
+    assert sess["dwell_seconds"] == 12.0
+    assert "BREACH" in sess["status"] or "EXITED" in sess["status"]
+
+

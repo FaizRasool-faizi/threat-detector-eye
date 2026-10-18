@@ -23,6 +23,11 @@ class ZoneStatusItem:
     active_track_ids: List[int] = field(default_factory=list)
     status: str = "NORMAL"  # "NORMAL", "OCCUPIED", "THRESHOLD EXCEEDED"
     color: tuple = (0, 220, 0)
+    zone_type: str = "transit"  # "restricted" or "transit"
+    security_level: str = "NORMAL"  # "HIGH_SECURITY" or "NORMAL"
+    max_dwell_seconds: float = 10.0
+    max_occupancy: int = 5
+    description: str = ""
 
 
 @dataclass
@@ -54,6 +59,10 @@ class DashboardState:
     zone_status: Dict[str, ZoneStatusItem] = field(default_factory=dict)
     pipeline_errors: List[str] = field(default_factory=list)
 
+    # Subject Journeys & Entry/Exit Dwell Audit Ledger
+    subject_journeys: List[Dict[str, Any]] = field(default_factory=list)
+    active_subject_sessions: Dict[Any, Dict[str, Any]] = field(default_factory=dict)
+
     # Professional Alert Center & Notification Lifecycle
     notifications: List[Dict[str, Any]] = field(default_factory=list)
     acknowledged_alert_ids: set = field(default_factory=set)
@@ -65,6 +74,24 @@ class DashboardState:
     source_type: str = "recorded"
     source_val: str = "recordings/input/sample_perimeter.mp4"
     connection_status: str = "STANDBY"  # "STANDBY", "CONNECTED", "FAILED"
+
+    # Multi-Camera Wall & Tactical Focus (Task 13)
+    selected_camera_id: str = "cam-01"
+    camera_wall_mode: str = "2x2"  # "1-up", "2x2", "3x3"
+    alarm_to_focus_enabled: bool = True
+    active_focus_camera_id: Optional[str] = None
+    camera_frames: Dict[str, np.ndarray] = field(default_factory=dict)
+    camera_telemetry: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    overlay_toggles: Dict[str, bool] = field(
+        default_factory=lambda: {
+            "bboxes": True,
+            "vectors": True,
+            "zones": True,
+            "tripwires": True,
+            "labels": True,
+            "hud": True,
+        }
+    )
 
     # Configuration limits
     max_recent_events: int = 50
@@ -132,6 +159,12 @@ class DashboardState:
 
         if hasattr(frame_result, "zone_evaluation") and frame_result.zone_evaluation:
             for zid, occ in frame_result.zone_evaluation.zone_occupancies.items():
+                is_restricted = "restricted" in zid.lower() or "restricted" in occ.zone_name.lower()
+                z_type = "restricted" if is_restricted else "transit"
+                sec_level = "HIGH_SECURITY" if is_restricted else "NORMAL"
+                max_dwell = 5.0 if is_restricted else 15.0
+                cap_limit = 3 if is_restricted else 5
+
                 if occ.occupancy_count >= crowd_limit:
                     status_text = "THRESHOLD EXCEEDED"
                 elif occ.occupancy_count > 0:
@@ -146,7 +179,148 @@ class DashboardState:
                     active_track_ids=list(occ.active_track_ids),
                     status=status_text,
                     color=occ.color,
+                    zone_type=z_type,
+                    security_level=sec_level,
+                    max_dwell_seconds=max_dwell,
+                    max_occupancy=cap_limit,
+                    description="High security perimeter - zero unauthorized dwell" if is_restricted else "General perimeter transit walkway",
                 )
+
+        # -------------------------------------------------------------
+        # Subject Journey & Entry/Exit Dwell Audit Tracking
+        # -------------------------------------------------------------
+        now_clock = datetime.now().strftime("%I:%M:%S %p")
+        curr_time = float(getattr(frame_result, "timestamp", getattr(frame_result, "frame_idx", 0) / 30.0))
+        curr_frame = int(getattr(frame_result, "frame_idx", 0))
+        events_list = getattr(frame_result, "events", [])
+
+        # 1. Process explicit events for entry / exit / loitering
+        for ev in events_list:
+            tid = ev.track_id
+            zid = ev.zone_id
+            if tid is None or not zid:
+                continue
+
+            key = (tid, zid)
+            is_restr = "restricted" in zid.lower() or "restricted" in (ev.zone_name or "").lower()
+            limit = 5.0 if is_restr else 15.0
+
+            if ev.event_type == "OBJECT_ENTERED_ZONE":
+                if key not in self.active_subject_sessions:
+                    sess = {
+                        "id": f"sess_{tid}_{zid}_{curr_frame}",
+                        "track_id": tid,
+                        "person_label": f"Person #{tid:02d}",
+                        "zone_id": zid,
+                        "zone_name": ev.zone_name or zid,
+                        "is_restricted": is_restr,
+                        "zone_type": "RESTRICTED" if is_restr else "TRANSIT",
+                        "entry_clock": now_clock,
+                        "entry_stream": f"{curr_time:.1f}s",
+                        "entry_timestamp": curr_time,
+                        "entry_frame": curr_frame,
+                        "exit_clock": "Active (Inside)",
+                        "exit_stream": "-",
+                        "exit_timestamp": None,
+                        "exit_frame": None,
+                        "dwell_seconds": 0.0,
+                        "dwell_limit": limit,
+                        "dwell_exceeded": False,
+                        "status": "⚠️ INSIDE RESTRICTED" if is_restr else "🟢 IN TRANSIT",
+                        "snapshot_path": None,
+                        "active": True,
+                    }
+                    self.active_subject_sessions[key] = sess
+                    self.subject_journeys.insert(0, sess)
+
+            elif ev.event_type == "OBJECT_PRESENT_TOO_LONG":
+                if key in self.active_subject_sessions:
+                    sess = self.active_subject_sessions[key]
+                    dwell_sec = float(ev.details.get("dwell_duration_seconds", limit))
+                    sess["dwell_exceeded"] = True
+                    sess["dwell_seconds"] = round(dwell_sec, 1)
+                    sess["status"] = "🔴 VIOLATION - LOITERING"
+
+            elif ev.event_type == "OBJECT_LEFT_ZONE":
+                if key in self.active_subject_sessions:
+                    sess = self.active_subject_sessions.pop(key)
+                    total_dwell = float(ev.details.get("total_dwell_seconds", 0.0))
+                    sess["exit_clock"] = now_clock
+                    sess["exit_stream"] = f"{curr_time:.1f}s"
+                    sess["exit_timestamp"] = curr_time
+                    sess["exit_frame"] = curr_frame
+                    sess["dwell_seconds"] = round(total_dwell, 1)
+                    sess["active"] = False
+                    if sess["dwell_exceeded"] or (total_dwell >= sess["dwell_limit"]):
+                        sess["dwell_exceeded"] = True
+                        sess["status"] = "🔴 EXITED (BREACH RECORDED)"
+                    else:
+                        sess["status"] = "COMPLETED (EXITED)"
+
+        # 2. Maintain active presence for all current occupants
+        if hasattr(frame_result, "zone_evaluation") and frame_result.zone_evaluation:
+            for zid, occ in frame_result.zone_evaluation.zone_occupancies.items():
+                is_restr = "restricted" in zid.lower() or "restricted" in occ.zone_name.lower()
+                limit = 5.0 if is_restr else 15.0
+
+                for tid in occ.active_track_ids:
+                    key = (tid, zid)
+                    if key not in self.active_subject_sessions:
+                        sess = {
+                            "id": f"sess_{tid}_{zid}_{curr_frame}",
+                            "track_id": tid,
+                            "person_label": f"Person #{tid:02d}",
+                            "zone_id": zid,
+                            "zone_name": occ.zone_name,
+                            "is_restricted": is_restr,
+                            "zone_type": "RESTRICTED" if is_restr else "TRANSIT",
+                            "entry_clock": now_clock,
+                            "entry_stream": f"{curr_time:.1f}s",
+                            "entry_timestamp": curr_time,
+                            "entry_frame": curr_frame,
+                            "exit_clock": "Active (Inside)",
+                            "exit_stream": "-",
+                            "exit_timestamp": None,
+                            "exit_frame": None,
+                            "dwell_seconds": 0.0,
+                            "dwell_limit": limit,
+                            "dwell_exceeded": False,
+                            "status": "⚠️ INSIDE RESTRICTED" if is_restr else "🟢 IN TRANSIT",
+                            "snapshot_path": None,
+                            "active": True,
+                        }
+                        self.active_subject_sessions[key] = sess
+                        self.subject_journeys.insert(0, sess)
+                    else:
+                        sess = self.active_subject_sessions[key]
+                        live_dwell = round(max(0.0, curr_time - sess["entry_timestamp"]), 1)
+                        sess["dwell_seconds"] = live_dwell
+                        if live_dwell >= sess["dwell_limit"]:
+                            sess["dwell_exceeded"] = True
+                            sess["status"] = "🔴 VIOLATION - LOITERING"
+
+            # Reconcile any tracks that departed silently without an explicit event
+            all_current_in_zones = set()
+            for zid, occ in frame_result.zone_evaluation.zone_occupancies.items():
+                for tid in occ.active_track_ids:
+                    all_current_in_zones.add((tid, zid))
+
+            to_close = [k for k in self.active_subject_sessions.keys() if k not in all_current_in_zones]
+            for key in to_close:
+                sess = self.active_subject_sessions.pop(key)
+                sess["exit_clock"] = now_clock
+                sess["exit_stream"] = f"{curr_time:.1f}s"
+                sess["exit_timestamp"] = curr_time
+                sess["exit_frame"] = curr_frame
+                sess["active"] = False
+                if sess["dwell_exceeded"] or (sess["dwell_seconds"] >= sess["dwell_limit"]):
+                    sess["dwell_exceeded"] = True
+                    sess["status"] = "🔴 EXITED (BREACH RECORDED)"
+                else:
+                    sess["status"] = "COMPLETED (EXITED)"
+
+        if len(self.subject_journeys) > 100:
+            self.subject_journeys = self.subject_journeys[:100]
 
         # Process new events and alerts
         new_active_alerts = []
@@ -273,6 +447,8 @@ class DashboardState:
         self.current_alerts.clear()
         self.recent_events.clear()
         self.zone_status.clear()
+        self.subject_journeys.clear()
+        self.active_subject_sessions.clear()
         self.pipeline_errors.clear()
         self.notifications.clear()
         self.acknowledged_alert_ids.clear()

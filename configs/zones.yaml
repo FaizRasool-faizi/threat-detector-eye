@@ -1,23 +1,120 @@
-# Monitored Perimeter Zones Definition
+# Enterprise Multi-Stage Perimeter Security Zones
+# Hierarchical Tiers: EARLY_WARNING, TRANSIT_CORRIDOR, STERILE_BUFFER, RESTRICTED_CORE
 # Supported coordinate_mode: "normalized" (values in [0.0, 1.0]) or "absolute" (pixel coordinates)
 
 zones:
+  - id: "zone_perimeter_approach"
+    name: "Outer Perimeter Approach Corridor"
+    camera_id: "CAM-NORTH-01"
+    description: "Early warning exterior buffer monitoring subject approach toward facility"
+    coordinate_mode: "normalized"
+    tier: "EARLY_WARNING"
+    zone_type: "transit"
+    security_level: "NORMAL"
+    max_dwell_seconds: 30.0
+    max_occupancy: 10
+    allowed_classes: ["person", "car", "truck", "motorcycle", "bicycle"]
+    polygon:
+      - [0.05, 0.05]
+      - [0.95, 0.05]
+      - [0.95, 0.28]
+      - [0.05, 0.28]
+    color: [235, 175, 45] # BGR Cyan / Steel Blue
+    active: true
+
+  - id: "zone_restricted_main_plaza"
+    name: "Main Plaza Restricted Core"
+    camera_id: "cam-01"
+    description: "Red restricted polygon shown on the Main Plaza camera; only person entry raises alarm and radio dispatch."
+    coordinate_mode: "normalized"
+    tier: "RESTRICTED_CORE"
+    zone_type: "restricted"
+    security_level: "HIGH_SECURITY"
+    max_dwell_seconds: 0.0
+    max_occupancy: 0
+    allowed_classes: []
+    polygon:
+      - [0.02, 0.20]
+      - [0.38, 0.24]
+      - [0.35, 0.98]
+      - [0.02, 0.98]
+    color: [0, 0, 240] # BGR Bright Alert Red
+    active: true
+
+  - id: "zone_staff_safe_main_plaza"
+    name: "Main Plaza Staff Safe Transit"
+    camera_id: "cam-01"
+    description: "Green approved staff walkway; occupancy is monitored without radio alarms."
+    coordinate_mode: "normalized"
+    tier: "TRANSIT_CORRIDOR"
+    zone_type: "transit"
+    security_level: "NORMAL"
+    max_dwell_seconds: 30.0
+    max_occupancy: 10
+    allowed_classes: ["person", "bicycle"]
+    polygon:
+      - [0.38, 0.24]
+      - [0.88, 0.24]
+      - [0.88, 0.98]
+      - [0.35, 0.98]
+    color: [0, 220, 0] # BGR Green
+    active: true
+
   - id: "zone_courtyard_transit"
     name: "Courtyard Perimeter Transit"
-    description: "Main outdoor walkway zone monitored for perimeter traffic"
+    camera_id: "CAM-GATE-IN"
+    description: "Main outdoor pedestrian and staff transit pathway"
     coordinate_mode: "normalized"
+    tier: "TRANSIT_CORRIDOR"
+    zone_type: "transit"
+    security_level: "NORMAL"
+    max_dwell_seconds: 15.0
+    max_occupancy: 5
+    allowed_classes: ["person", "bicycle"]
+    prohibited_classes: ["car", "truck"]
     polygon:
       - [0.10, 0.30]
       - [0.90, 0.30]
       - [0.90, 0.99]
       - [0.10, 0.99]
-    color: [0, 220, 0] # BGR color for visualization (Green)
+    color: [0, 220, 0] # BGR Green
+    active: true
+
+  - id: "zone_fence_sterile_buffer"
+    name: "North Fence Sterile Buffer"
+    camera_id: "CAM-NORTH-01"
+    description: "Strict zero-tolerance boundary buffer along the physical fence line"
+    coordinate_mode: "normalized"
+    tier: "STERILE_BUFFER"
+    zone_type: "restricted"
+    security_level: "HIGH_SECURITY"
+    max_dwell_seconds: 0.0
+    max_occupancy: 0
+    allowed_classes: [] # Zero tolerance: any presence is an immediate violation
+    polygon:
+      - [0.05, 0.28]
+      - [0.95, 0.28]
+      - [0.95, 0.42]
+      - [0.05, 0.42]
+    color: [0, 140, 255] # BGR Orange / Amber
     active: true
 
   - id: "zone_restricted_building"
-    name: "Restricted Facility Boundary"
-    description: "Restricted non-convex access zone adjacent to building entrance"
+    name: "High-Security Facility Interior Core"
+    camera_id: "CAM-GATE-IN"
+    description: "Critical interior access zone with off-hours lockdown schedule"
     coordinate_mode: "absolute"
+    tier: "RESTRICTED_CORE"
+    zone_type: "restricted"
+    security_level: "HIGH_SECURITY"
+    max_dwell_seconds: 3.0
+    max_occupancy: 2
+    allowed_classes: ["person"]
+    prohibited_classes: ["car", "truck", "motorcycle"]
+    active_schedule:
+      start_time: "18:00"
+      end_time: "06:00"
+      days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
     polygon:
       - [450, 180]
       - [720, 180]
@@ -25,5 +122,34 @@ zones:
       - [580, 360]
       - [580, 280]
       - [450, 280]
-    color: [0, 0, 240] # BGR color for visualization (Red)
+    color: [0, 0, 240] # BGR Bright Alert Red
+    active: true
+
+# Virtual Directional Boundary Tripwires
+# directional_vector options: "INBOUND", "OUTBOUND", "BIDIRECTIONAL"
+tripwires:
+  - id: "tripwire_perimeter_fence"
+    name: "North Perimeter Boundary Fence"
+    camera_id: "CAM-NORTH-01"
+    description: "Outer perimeter line detecting inbound intrusion attempts"
+    coordinate_mode: "normalized"
+    line_coordinates:
+      - [0.05, 0.45]
+      - [0.95, 0.45]
+    directional_vector: "INBOUND"
+    severity: "HIGH"
+    color: [255, 230, 0] # BGR Cyan/Yellow
+    active: true
+
+  - id: "tripwire_gate_entry"
+    name: "Access Control Gate Inbound"
+    camera_id: "CAM-GATE-IN"
+    description: "Main vehicular gate bidirectional tripwire"
+    coordinate_mode: "normalized"
+    line_coordinates:
+      - [0.30, 0.70]
+      - [0.70, 0.70]
+    directional_vector: "BIDIRECTIONAL"
+    severity: "MEDIUM"
+    color: [0, 215, 255] # BGR Amber
     active: true

@@ -121,15 +121,31 @@ def test_empty_frame_handling(tracker: ByteTracker) -> None:
     assert tracks == []
 
 
+def test_track_confidence_is_temporally_smoothed(tracker: ByteTracker) -> None:
+    tracker.reset()
+    first = Detection(
+        box=(100.0, 100.0, 150.0, 200.0), confidence=0.9, class_id=0,
+        class_name="person", bottom_center=(125.0, 200.0),
+    )
+    second = Detection(
+        box=(101.0, 100.0, 151.0, 200.0), confidence=0.5, class_id=0,
+        class_name="person", bottom_center=(126.0, 200.0),
+    )
+
+    assert tracker.update([first], frame_idx=0)[0].confidence == pytest.approx(0.9)
+    smoothed = tracker.update([second], frame_idx=1)[0].confidence
+    assert smoothed == pytest.approx(0.74, abs=0.02)
+
+
 def test_video_tracking_pipeline_execution(
     detector: YOLODetector,
     tracker: ByteTracker,
     short_video_path: Path,
-    project_root: Path,
+    tmp_path: Path,
 ) -> None:
     """Run tracking pipeline on the short video clip and verify output video readability."""
     pipeline = VideoTrackingPipeline(detector, tracker)
-    output_path = project_root / "outputs" / "videos" / "test_tracking_output.mp4"
+    output_path = tmp_path / "test_tracking_output.mp4"
 
     result = pipeline.process_video(
         video_source=short_video_path,
@@ -162,3 +178,155 @@ def test_video_tracking_pipeline_execution(
     ret, frame = cap.read()
     assert ret and frame is not None and frame.shape == (576, 768, 3)
     cap.release()
+
+
+def test_majority_vote_class_smoothing(tracker: ByteTracker) -> None:
+    """Verify track IDs maintain object class stability across 30+ frames without class flickering."""
+    tracker.reset()
+    tracker.set_enabled_categories(None)
+
+    # Simulate an object across 35 frames:
+    # 32 frames it is detected as 'car' (cid=2, category='VEHICLE')
+    # 3 intermittent frames (e.g. frame 15, 16, 25) noisy detector outputs 'truck' (cid=7, category='VEHICLE')
+    for frame_idx in range(35):
+        shift = frame_idx * 2.0
+        is_noise = frame_idx in (15, 16, 25)
+        cid = 7 if is_noise else 2
+        cname = "truck" if is_noise else "car"
+
+        det = Detection(
+            box=(200.0 + shift, 200.0, 300.0 + shift, 280.0),
+            confidence=0.85,
+            class_id=cid,
+            class_name=cname,
+            bottom_center=(250.0 + shift, 280.0),
+            category="VEHICLE",
+        )
+
+        tracks = tracker.update([det], frame_idx=frame_idx)
+        assert len(tracks) == 1
+        trk = tracks[0]
+
+        # The majority vote smoothing must keep the classification stable as 'car'
+        # Even during noisy frames 15, 16, and 25!
+        assert trk.class_name == "car", f"Frame {frame_idx}: expected 'car', got '{trk.class_name}'"
+        assert trk.class_id == 2
+        assert trk.category == "VEHICLE"
+
+
+def test_multi_class_simultaneous_tracking(tracker: ByteTracker) -> None:
+    """Verify simultaneous tracking of PERSON, VEHICLE, and OBJECT with distinct IDs and categories."""
+    tracker.reset()
+    tracker.set_enabled_categories(None)
+
+    assigned_ids = {}
+
+    for frame_idx in range(5):
+        shift = frame_idx * 3.0
+
+        det_person = Detection(
+            box=(50.0 + shift, 100.0, 90.0 + shift, 220.0),
+            confidence=0.92,
+            class_id=0,
+            class_name="person",
+            bottom_center=(70.0 + shift, 220.0),
+            category="PERSON",
+        )
+        det_vehicle = Detection(
+            box=(300.0 + shift, 200.0, 480.0 + shift, 320.0),
+            confidence=0.89,
+            class_id=2,
+            class_name="car",
+            bottom_center=(390.0 + shift, 320.0),
+            category="VEHICLE",
+        )
+        det_object = Detection(
+            box=(600.0, 400.0, 640.0, 450.0),  # Stationary abandoned backpack
+            confidence=0.78,
+            class_id=24,
+            class_name="backpack",
+            bottom_center=(620.0, 450.0),
+            category="OBJECT",
+        )
+
+        tracks = tracker.update([det_person, det_vehicle, det_object], frame_idx=frame_idx)
+        assert len(tracks) == 3
+
+        cat_map = {t.category: t for t in tracks}
+        assert "PERSON" in cat_map
+        assert "VEHICLE" in cat_map
+        assert "OBJECT" in cat_map
+
+        for cat, t in cat_map.items():
+            if cat not in assigned_ids:
+                assigned_ids[cat] = set()
+            assigned_ids[cat].add(t.track_id)
+
+    # Ensure all 3 tracks maintained unique, persistent IDs across all 5 frames
+    for cat in ("PERSON", "VEHICLE", "OBJECT"):
+        assert len(assigned_ids[cat]) == 1, f"Category {cat} had unstable track IDs: {assigned_ids[cat]}"
+
+    all_ids = [next(iter(s)) for s in assigned_ids.values()]
+    assert len(set(all_ids)) == 3, f"Track IDs must be unique across categories: {all_ids}"
+
+
+def test_tracker_category_filtering(tracker: ByteTracker) -> None:
+    """Verify tracker dynamic category filtering toggles monitoring categories."""
+    tracker.reset()
+
+    det_person = Detection(
+        box=(50.0, 100.0, 90.0, 220.0),
+        confidence=0.92,
+        class_id=0,
+        class_name="person",
+        bottom_center=(70.0, 220.0),
+        category="PERSON",
+    )
+    det_vehicle = Detection(
+        box=(300.0, 200.0, 480.0, 320.0),
+        confidence=0.89,
+        class_id=2,
+        class_name="car",
+        bottom_center=(390.0, 320.0),
+        category="VEHICLE",
+    )
+
+    # First frame initializes tracks for both
+    tracker.set_enabled_categories(None)
+    tracks_all = tracker.update([det_person, det_vehicle], frame_idx=0)
+    assert len(tracks_all) == 2
+
+    # Enable only VEHICLE
+    tracker.set_enabled_categories(["VEHICLE"])
+    tracks_veh = tracker.update([det_person, det_vehicle], frame_idx=1)
+    assert len(tracks_veh) == 1
+    assert tracks_veh[0].category == "VEHICLE"
+
+    # Enable only PERSON
+    tracker.set_enabled_categories(["PERSON"])
+    tracks_per = tracker.update([det_person, det_vehicle], frame_idx=2)
+    assert len(tracks_per) == 1
+    assert tracks_per[0].category == "PERSON"
+
+
+def test_tactical_annotation_color_and_badge(tracker: ByteTracker) -> None:
+    """Verify tracker.annotate renders category-specific colors and tactical badges."""
+    tracker.reset()
+    dummy_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    det = Detection(
+        box=(100.0, 100.0, 200.0, 200.0),
+        confidence=0.91,
+        class_id=2,
+        class_name="car",
+        bottom_center=(150.0, 200.0),
+        category="VEHICLE",
+    )
+    tracks = tracker.update([det], frame_idx=0)
+    assert len(tracks) == 1
+
+    annotated_cat = tracker.annotate(dummy_frame, tracks, color_by="category")
+    assert annotated_cat.shape == dummy_frame.shape
+
+    annotated_tid = tracker.annotate(dummy_frame, tracks, color_by="track_id")
+    assert annotated_tid.shape == dummy_frame.shape

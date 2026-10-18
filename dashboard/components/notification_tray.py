@@ -28,23 +28,34 @@ def render_notification_tray(
     ctx = container or st
 
     unread_count = state.unread_notification_count
-    tray_title = f"🔔 Notifications ({unread_count} Unread)" if unread_count > 0 else "🔔 Notifications (All Clear)"
+    tray_title = f"🔔 System Notifications & Logs ({unread_count} Unread — Click to view)" if unread_count > 0 else "🔔 System Notifications & Logs (All Clear)"
 
-    with ctx.expander(tray_title, expanded=(unread_count > 0)):
+    with ctx.expander(tray_title, expanded=False):
         if not state.notifications:
             st.caption("No notifications recorded.")
             return
 
         c_top1, c_top2 = st.columns([7, 3])
         with c_top1:
-            st.caption(f"Showing last {len(state.notifications)} security notifications")
+            st.caption(f"Showing recent security notifications (Unread: {unread_count})")
         with c_top2:
             if unread_count > 0:
                 if st.button("Mark all as read", key="btn_notif_mark_all", use_container_width=True):
                     state.acknowledge_all()
                     st.rerun()
 
-        for notif in state.notifications[:10]:
+        # Deduplicate consecutive/repeated alerts for the same track and zone
+        seen_keys = set()
+        deduped_notifs = []
+        for n in state.notifications:
+            key = (n.get("track_id"), n.get("zone_id"), n.get("event_type"))
+            if key not in seen_keys:
+                seen_keys.add(key)
+                deduped_notifs.append(n)
+            if len(deduped_notifs) >= 8:
+                break
+
+        for notif in deduped_notifs:
             nid = notif.get("id", "")
             sev = notif.get("severity", "LOW")
             etype = notif.get("event_type", "EVENT")

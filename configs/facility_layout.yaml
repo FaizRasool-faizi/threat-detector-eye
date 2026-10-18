@@ -1,0 +1,94 @@
+# Facility Perimeter 2D GIS Layout Configuration
+# Defines physical site dimensions, camera positions, FOV viewing cones, zones, and tripwires
+
+facility:
+  name: "Sector-7 Tactical Military Garrison & Command Perimeter"
+  width_meters: 200.0
+  height_meters: 150.0
+  grid_step_meters: 25.0
+  coordinate_system: "LOCAL_METRIC"
+
+boundary:
+  polygon:
+    - [10.0, 10.0]
+    - [190.0, 10.0]
+    - [190.0, 140.0]
+    - [10.0, 140.0]
+  sterile_buffer_meters: 5.0
+
+zones:
+  - id: "zone-a-north"
+    name: "Zone A: North Restricted Secure Perimeter"
+    type: "RESTRICTED"
+    severity: "P0"
+    polygon:
+      - [15.0, 15.0]
+      - [95.0, 15.0]
+      - [95.0, 65.0]
+      - [15.0, 65.0]
+  - id: "zone-b-transit"
+    name: "Zone B: Central Transit Corridor"
+    type: "TRANSIT"
+    severity: "P3"
+    polygon:
+      - [105.0, 20.0]
+      - [185.0, 20.0]
+      - [185.0, 70.0]
+      - [105.0, 70.0]
+  - id: "zone-a-depot"
+    name: "Zone A: West Critical Asset Depot"
+    type: "RESTRICTED"
+    severity: "P0"
+    polygon:
+      - [15.0, 75.0]
+      - [85.0, 75.0]
+      - [85.0, 135.0]
+      - [15.0, 135.0]
+
+tripwires:
+  - id: "tw-01"
+    name: "Tripwire TW-01 (North Laser Fence)"
+    severity: "P0"
+    start: [15.0, 40.0]
+    end: [95.0, 40.0]
+    direction: "INBOUND"
+  - id: "tw-02"
+    name: "Tripwire TW-02 (East Access Barrier)"
+    severity: "P1"
+    start: [105.0, 45.0]
+    end: [185.0, 45.0]
+    direction: "BIDIRECTIONAL"
+
+cameras:
+  - id: "cam-01"
+    name: "Mobile IP Camera 1 (Faiz Boss Phone)"
+    sector: "SEC-01 NORTH-WEST"
+    position: [20.0, 25.0]       # (X, Y) in meters
+    azimuth_deg: 45.0           # Facing North-East
+    fov_deg: 75.0               # Field of view
+    range_meters: 50.0          # Effective optical depth
+    mount_height_meters: 3.5
+  - id: "cam-02"
+    name: "Sector East - Restricted Facility Wall"
+    sector: "SEC-02 EAST"
+    position: [175.0, 30.0]
+    azimuth_deg: 180.0          # Facing South
+    fov_deg: 70.0
+    range_meters: 60.0
+    mount_height_meters: 5.0
+  - id: "cam-03"
+    name: "Sector South - Vehicle Transit Corridor"
+    sector: "SEC-03 SOUTH"
+    position: [160.0, 125.0]
+    azimuth_deg: 270.0          # Facing West
+    fov_deg: 80.0
+    range_meters: 55.0
+    mount_height_meters: 4.5
+  - id: "cam-04"
+    name: "Sector West - Critical Asset Depot"
+    sector: "SEC-04 WEST"
+    position: [30.0, 120.0]
+    azimuth_deg: 0.0            # Facing North
+    fov_deg: 65.0
+    range_meters: 45.0
+    mount_height_meters: 4.0

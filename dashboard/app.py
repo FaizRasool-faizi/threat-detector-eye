@@ -27,8 +27,11 @@ from dashboard.components import (
     render_audio_controller,
     render_event_timeline,
     render_evidence_viewer,
+    render_investigation_workspace,
     render_header,
     render_live_monitor,
+    render_camera_wall,
+    render_perimeter_map,
     render_notification_tray,
     render_summary_cards,
     render_system_health,
@@ -101,17 +104,29 @@ def main() -> None:
     elif dash_cfg.get("default_source_type") == "recorded":
         default_idx = 2
 
+    # Source Type Selection
     source_choice = st.sidebar.radio(
         "Source Type",
         source_type_options,
         index=default_idx,
     )
 
+    # Automatically stop and reset previous pipeline and state when user switches camera source
+    if "current_source_choice" not in st.session_state:
+        st.session_state.current_source_choice = source_choice
+    elif st.session_state.current_source_choice != source_choice:
+        if st.session_state.pipeline_service is not None:
+            st.session_state.pipeline_service.close()
+            st.session_state.pipeline_service = None
+        st.session_state.is_running = False
+        state.reset()
+        st.session_state.current_source_choice = source_choice
+
     source_val = ""
     source_key = "rtsp"
     if source_choice == "Mobile RTSP / IP Stream":
         source_key = "rtsp"
-        default_rtsp = dash_cfg.get("default_rtsp_url", "rtsp://192.168.2.104:8554/live/0")
+        default_rtsp = dash_cfg.get("default_rtsp_url", "rtsp://admin:admin@10.200.79.95:8554/live/0")
         source_val = st.sidebar.text_input("RTSP Stream URL", value=default_rtsp)
     elif source_choice == "Hardware Camera":
         source_key = "webcam"
@@ -121,6 +136,83 @@ def main() -> None:
         source_key = "recorded"
         default_vid = dash_cfg.get("default_recorded_path", "recordings/input/sample_perimeter.mp4")
         source_val = st.sidebar.text_input("Video File Path", value=default_vid)
+
+    # Zone Presets tailored to camera context
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("📐 Perimeter Zone Preset")
+    zone_preset_options = [
+        "Room / Office Camera Perimeter",
+        "Outdoor Walkway (Courtyard Demo)",
+        "Wide Angle Full Surveillance",
+    ]
+    default_preset_idx = 0 if source_choice in ("Mobile RTSP / IP Stream", "Hardware Camera") else 1
+    selected_preset = st.sidebar.selectbox("Active Zone Configuration", zone_preset_options, index=default_preset_idx)
+
+    # Dynamic zones configuration tailored to the scene
+    if selected_preset == "Room / Office Camera Perimeter":
+        active_zones_cfg = {
+            "zones": [
+                {
+                    "id": "zone_office_workspace",
+                    "name": "Office Workspace Area",
+                    "description": "General office workspace and desk transit corridor",
+                    "coordinate_mode": "normalized",
+                    "zone_type": "transit",
+                    "security_level": "NORMAL",
+                    "max_dwell_seconds": 15.0,
+                    "max_occupancy": 5,
+                    "polygon": [[0.06, 0.25], [0.94, 0.25], [0.94, 0.98], [0.06, 0.98]],
+                    "color": [0, 220, 0],
+                    "active": True,
+                },
+                {
+                    "id": "zone_restricted_desk",
+                    "name": "Restricted Secure Area",
+                    "description": "Restricted access zone around secure desk / doorway",
+                    "coordinate_mode": "normalized",
+                    "zone_type": "restricted",
+                    "security_level": "HIGH_SECURITY",
+                    "max_dwell_seconds": 5.0,
+                    "max_occupancy": 2,
+                    "polygon": [[0.35, 0.18], [0.70, 0.18], [0.70, 0.65], [0.35, 0.65]],
+                    "color": [0, 0, 240],
+                    "active": True,
+                },
+            ]
+        }
+    elif selected_preset == "Wide Angle Full Surveillance":
+        active_zones_cfg = {
+            "zones": [
+                {
+                    "id": "zone_general_perimeter",
+                    "name": "General Monitored Perimeter",
+                    "description": "Full view general monitoring boundary",
+                    "coordinate_mode": "normalized",
+                    "zone_type": "transit",
+                    "security_level": "NORMAL",
+                    "max_dwell_seconds": 20.0,
+                    "max_occupancy": 8,
+                    "polygon": [[0.05, 0.10], [0.95, 0.10], [0.95, 0.98], [0.05, 0.98]],
+                    "color": [0, 220, 0],
+                    "active": True,
+                },
+                {
+                    "id": "zone_inner_restricted",
+                    "name": "Restricted Inner Core",
+                    "description": "High security center zone",
+                    "coordinate_mode": "normalized",
+                    "zone_type": "restricted",
+                    "security_level": "HIGH_SECURITY",
+                    "max_dwell_seconds": 5.0,
+                    "max_occupancy": 3,
+                    "polygon": [[0.25, 0.30], [0.75, 0.30], [0.75, 0.80], [0.25, 0.80]],
+                    "color": [0, 0, 240],
+                    "active": True,
+                },
+            ]
+        }
+    else:
+        active_zones_cfg = zones_cfg
 
     st.sidebar.markdown("---")
     st.sidebar.subheader("🕹️ Execution Controls")
@@ -138,7 +230,6 @@ def main() -> None:
     sound_toggle = st.sidebar.toggle("Enable Security Chime", value=state.sound_enabled)
     state.sound_enabled = sound_toggle
 
-    st.sidebar.markdown("---")
     with st.sidebar.expander("⚙️ Advanced Detection Settings", expanded=False):
         conf_thresh = st.slider(
             "Sensitivity Threshold",
@@ -181,6 +272,12 @@ def main() -> None:
 
     if start_clicked:
         try:
+            # Cleanly close previous pipeline and reset previous session state
+            if st.session_state.pipeline_service is not None:
+                st.session_state.pipeline_service.close()
+                st.session_state.pipeline_service = None
+            state.reset()
+
             state.source_type = source_key
             state.source_val = str(source_val)
             pipeline = PipelineService(
@@ -194,7 +291,7 @@ def main() -> None:
                 logging_enabled=logging_enabled,
                 settings=settings,
                 events_config=events_cfg,
-                zones_config=zones_cfg,
+                zones_config=active_zones_cfg,
             )
             pipeline.initialize()
             st.session_state.pipeline_service = pipeline
@@ -252,19 +349,32 @@ def main() -> None:
 
     st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
 
-    # 5. Core Operational Views (Tabs)
-    tab_monitor, tab_evidence, tab_analytics, tab_health = st.tabs([
+        # 5. Core Operational Views (Tabs)
+    tab_monitor, tab_gis, tab_evidence, tab_analytics, tab_health = st.tabs([
         "📹 Live Surveillance & Alert Center",
-        "📷 Evidence Archive",
+        "🗺️ 2D Facility Perimeter GIS",
+        "🔍 Forensic Investigation & Evidence Workspace",
         "📊 Security Analytics",
-        "🛠️ System Health",
+        "🛡️ System Health",
     ])
 
     with tab_monitor:
         col_video, col_alerts = st.columns([7, 5])
 
         with col_video:
-            render_live_monitor(state)
+            wall_toggle = st.radio(
+                "Video Wall Mode",
+                options=["Tactical Multi-Camera Wall", "Single Feed Spotlight", "2D Perimeter GIS Blueprint"],
+                horizontal=True,
+                label_visibility="collapsed",
+                key="soc_display_mode_radio",
+            )
+            if wall_toggle == "Tactical Multi-Camera Wall":
+                render_camera_wall(state)
+            elif wall_toggle == "2D Perimeter GIS Blueprint":
+                render_perimeter_map(state)
+            else:
+                render_live_monitor(state)
 
         with col_alerts:
             render_alert_center(state)
@@ -275,8 +385,11 @@ def main() -> None:
         st.markdown("---")
         render_event_timeline(state)
 
+    with tab_gis:
+        render_perimeter_map(state)
+
     with tab_evidence:
-        render_evidence_viewer(state)
+        render_investigation_workspace(state)
 
     with tab_analytics:
         render_analytics_view(state)

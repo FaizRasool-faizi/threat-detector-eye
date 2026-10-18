@@ -66,11 +66,11 @@ def test_video_stream_nonexistent_source() -> None:
 
 
 def test_video_detection_pipeline_execution(
-    detector: YOLODetector, short_video_path: Path, project_root: Path
+    detector: YOLODetector, short_video_path: Path, tmp_path: Path
 ) -> None:
     """Verify end-to-end video detection pipeline on RTX 4060 and verify output video readability."""
     pipeline = VideoDetectorPipeline(detector)
-    output_path = project_root / "outputs" / "videos" / "test_detection_output.mp4"
+    output_path = tmp_path / "test_detection_output.mp4"
 
     result = pipeline.process_video(
         video_source=short_video_path,

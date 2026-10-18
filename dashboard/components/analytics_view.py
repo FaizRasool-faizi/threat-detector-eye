@@ -1,25 +1,32 @@
-"""Security Operations Analytics & Trend Visualizer Component.
+"""Tactical Security Operations Analytics & Vulnerability Intelligence Component.
 
-Consumes real structured event logs to compute operational perimeter metrics,
-activity distributions, zone occupancy trends, and security summaries.
+Delivers actionable perimeter defense intelligence, including:
+- Composite Facility Defense Health Index (0-100)
+- Perimeter sector vulnerability heatmaps & risk scoring
+- 24-hour temporal breach distribution and nocturnal vulnerability windows
+- Security guard dispatch latency percentiles and SLA compliance
+- False-alarm causal taxonomy and sensor noise reduction diagnostics
+- Multi-class intruder classification distribution
+- One-click executive CSV and JSON report downloads
 """
 
+from __future__ import annotations
+
+import json
 from pathlib import Path
 from typing import Any, Optional
 import streamlit as st
 
 from dashboard.services.dashboard_state import DashboardState
-from dashboard.utils.event_display import get_event_display_info
-from src.analytics.analytics_engine import AnalyticsEngine
-from src.analytics.event_reader import EventLogReader
-from src.utils.config_loader import get_project_root
+from src.analytics.vulnerability_analytics import VulnerabilityAnalyticsEngine
+from src.storage.db_manager import DatabaseManager
 
 
 def render_analytics_view(
     state: DashboardState,
     container: Optional[Any] = None,
 ) -> None:
-    """Render the executive security analytics overview.
+    """Render the executive tactical security analytics and vulnerability intelligence dashboard.
 
     Args:
         state: Current DashboardState instance.
@@ -27,88 +34,186 @@ def render_analytics_view(
     """
     ctx = container or st
 
-    ctx.subheader("📊 Operational Security Intelligence & Analytics")
+    ctx.markdown("### 📊 Tactical Perimeter Defense Analytics & Vulnerability Intelligence")
+    ctx.caption("Real-time behavioral threat analytics, sector vulnerability rankings, and guard dispatch performance telemetry.")
 
-    # Load real event records from logs/events.csv
-    csv_path = get_project_root() / "logs" / "events.csv"
-    if not csv_path.exists() or csv_path.stat().st_size == 0:
-        ctx.info("No historical security data recorded yet.")
-        return
+    # Initialize Tactical Analytics Engine with current SQLite WAL database
+    engine = VulnerabilityAnalyticsEngine()
+    report = engine.generate_tactical_summary()
 
-    try:
-        reader = EventLogReader()
-        records = reader.read_csv(csv_path)
-    except Exception as exc:
-        ctx.warning(f"Could not load historical log: {exc}")
-        return
-
-    if not records:
-        ctx.info("No historical security data recorded yet.")
-        return
-
-    engine = AnalyticsEngine()
-    res = engine.process(records)
-    gm = res.global_metrics
-
-    # KPI Summary Row
+    # 1. Executive Tactical KPI Bar
     k1, k2, k3, k4, k5, k6 = ctx.columns(6)
 
     with k1:
-        st.metric("Total Events", gm.total_events)
+        score = report.facility_defense_index
+        color = "🟢" if score >= 80 else ("🟡" if score >= 50 else "🔴")
+        ctx.metric("Defense Index", f"{score:.1f} / 100", delta=f"{color} Status")
+
     with k2:
-        st.metric("Total Entries", gm.total_entries)
+        ctx.metric("Total Breaches", report.total_incidents)
+
     with k3:
-        st.metric("Total Exits", gm.total_exits)
+        ctx.metric("Active Threats", report.active_threats)
+
     with k4:
-        st.metric("Loitering Alerts", gm.total_dwell_alerts)
+        ctx.metric("Critical (P0)", report.critical_p0_count)
+
     with k5:
-        st.metric("Crowd Alerts", gm.total_count_threshold_events)
+        mean_lat = report.guard_performance.mean_dispatch_latency_seconds
+        ctx.metric("Guard Dispatch Latency", f"{mean_lat:.1f}s", delta="Target: <120s")
+
     with k6:
-        st.metric("Evidence Captures", gm.total_snapshots)
+        fa_rate = report.false_alarm_reduction.false_alarm_rate_pct
+        ctx.metric("False Alarm Rate", f"{fa_rate:.1f}%")
 
-    st.markdown("---")
+    ctx.markdown("---")
 
-    col_charts1, col_charts2 = ctx.columns(2)
+    # 2. Tactical Recommendations & Top Vulnerability Alert Box
+    if report.top_vulnerable_sectors and report.top_vulnerable_sectors[0].risk_score > 0:
+        top_s = report.top_vulnerable_sectors[0]
+        ctx.error(
+            f"🚨 **PRIORITY DEFENSE ADVISORY — SECTOR VULNERABILITY ALERT**\n\n"
+            f"**{top_s.sector_name}** is currently ranked as highest risk with a vulnerability score of **{top_s.risk_score}/100** ({top_s.risk_level}). "
+            f"Detected breaches: {top_s.total_breaches} ({top_s.p0_count} P0 Critical). Unresolved intrusions: {top_s.unresolved_count}."
+        )
 
-    # 1. Events by Severity Chart
-    with col_charts1:
-        st.write("##### Events by Severity")
-        sev_items = res.severity_metrics.values() if isinstance(res.severity_metrics, dict) else res.severity_metrics
-        sev_data = {s.severity: s.event_count for s in sev_items}
-        if sev_data:
-            st.bar_chart(sev_data)
+    with ctx.expander("🛡️ Commander's Tactical Directives & Mitigation Recommendations", expanded=True):
+        for rec in report.tactical_recommendations:
+            ctx.markdown(f"- {rec}")
+
+    ctx.markdown("---")
+
+    # 3. Two-Column Analytics Layout: Sector Heatmap + 24H Temporal Profile
+    col_sec, col_temp = ctx.columns([6, 6])
+
+    with col_sec:
+        ctx.markdown("#### 🗺️ Perimeter Sector Vulnerability Matrix")
+        ctx.caption("Ranked by composite threat severity, frequency, and unresolved intrusions.")
+
+        sector_rows = []
+        chart_scores = {}
+        for s in report.all_sectors:
+            chart_scores[s.sector_name.split("(")[0].strip()] = s.risk_score
+            sector_rows.append({
+                "Sector": s.sector_name,
+                "Camera": s.primary_camera_id,
+                "Breaches": s.total_breaches,
+                "P0": s.p0_count,
+                "P1": s.p1_count,
+                "P2": s.p2_count,
+                "Unresolved": s.unresolved_count,
+                "Risk Score": f"{s.risk_score:.1f}",
+                "Status": s.risk_level,
+            })
+
+        if chart_scores:
+            ctx.bar_chart(chart_scores)
+
+        if sector_rows:
+            ctx.dataframe(sector_rows, use_container_width=True, hide_index=True)
+
+    with col_temp:
+        ctx.markdown("#### ⏱️ 24-Hour Temporal Threat Profile")
+        ctx.caption(f"Peak Activity Window: **{report.temporal_summary.peak_window_label}**")
+
+        hourly_data = {
+            f"{h:02d}:00": report.temporal_summary.hourly_counts[h]
+            for h in range(24)
+        }
+        ctx.bar_chart(hourly_data)
+
+        # Nocturnal vs Diurnal metrics
+        sub1, sub2, sub3 = ctx.columns(3)
+        with sub1:
+            ctx.metric("Nocturnal (20h-06h)", report.temporal_summary.nocturnal_breaches)
+        with sub2:
+            ctx.metric("Diurnal (06h-20h)", report.temporal_summary.diurnal_breaches)
+        with sub3:
+            ctx.metric("Nighttime Ratio", f"{report.temporal_summary.nocturnal_ratio_pct:.1f}%")
+
+    ctx.markdown("---")
+
+    # 4. Guard Response SLA & False Alarm Reduction Row
+    col_guard, col_fa = ctx.columns([6, 6])
+
+    with col_guard:
+        ctx.markdown("#### 👮 Guard Patrol Dispatch & SLA Compliance")
+        ctx.caption("Operational speed from AI detection to on-site physical security deployment.")
+
+        gp = report.guard_performance
+        g1, g2, g3 = ctx.columns(3)
+        with g1:
+            ctx.metric("Total Dispatches", gp.total_dispatches)
+        with g2:
+            ctx.metric("Median Dispatch", f"{gp.median_dispatch_latency_seconds:.1f}s")
+        with g3:
+            ctx.metric("95th Percentile", f"{gp.p95_dispatch_latency_seconds:.1f}s")
+
+        g4, g5 = ctx.columns(2)
+        with g4:
+            ctx.metric("SLA Compliance (<120s)", f"{gp.sla_compliance_rate_pct:.1f}%")
+        with g5:
+            ctx.metric("Active Patrols", gp.active_dispatches)
+
+    with col_fa:
+        ctx.markdown("#### 🎯 False-Alarm Reduction & Sensor Noise Diagnostics")
+        ctx.caption("Taxonomy breakdown of benign alarm triggers and noisy camera identification.")
+
+        taxonomy = report.false_alarm_reduction.taxonomy_breakdown
+        cleaned_tax = {k.replace("_", " ").title(): v for k, v in taxonomy.items() if v > 0}
+        if cleaned_tax:
+            ctx.bar_chart(cleaned_tax)
         else:
-            st.caption("No severity breakdown available.")
+            ctx.info("No false alarms recorded. Sensor false-alarm taxonomy is pristine.")
 
-    # 2. Events by Translated Type
-    with col_charts2:
-        st.write("##### Activity Distribution by Event Type")
-        type_items = res.event_type_metrics.values() if isinstance(res.event_type_metrics, dict) else res.event_type_metrics
-        type_data = {}
-        for etm in type_items:
-            info = get_event_display_info(etm.event_type)
-            clean_label = info["title"]
-            type_data[clean_label] = etm.count
+        if report.false_alarm_reduction.noisy_cameras:
+            ctx.markdown("##### ⚠️ Cameras Requiring Sensitivity Calibration")
+            noisy_rows = []
+            for nc in report.false_alarm_reduction.noisy_cameras:
+                noisy_rows.append({
+                    "Camera ID": nc["camera_id"],
+                    "Alarms": nc["total_alarms"],
+                    "False Count": nc["false_alarms"],
+                    "False Rate": f"{nc['false_alarm_rate_pct']:.1f}%",
+                    "Primary Cause": nc["primary_cause"],
+                    "Action": nc["recommendation"],
+                })
+            ctx.dataframe(noisy_rows, use_container_width=True, hide_index=True)
 
-        if type_data:
-            st.bar_chart(type_data)
-        else:
-            st.caption("No event type breakdown available.")
+    ctx.markdown("---")
 
-    # 3. Zone Breakdown Table
-    st.markdown("---")
-    st.write("##### Monitored Zone Activity Breakdown")
-    zone_items = res.zone_metrics.values() if isinstance(res.zone_metrics, dict) else res.zone_metrics
-    zone_rows = []
-    for zm in zone_items:
-        zone_rows.append({
-            "Zone": zm.zone_name or zm.zone_id,
-            "Total Events": zm.total_events,
-            "Entries": zm.entries,
-            "Exits": zm.exits,
-            "Loitering Alerts": zm.dwell_alerts,
-            "Crowd Alerts": zm.count_threshold_events,
-        })
+    # 5. Target Classification & Report Downloads
+    col_targets, col_export = ctx.columns([6, 6])
 
-    if zone_rows:
-        st.dataframe(zone_rows, use_container_width=True, hide_index=True)
+    with col_targets:
+        ctx.markdown("#### 🎯 Intruder Classification Breakdown")
+        ctx.caption("Distribution of detected subjects across physical security classifications.")
+
+        cls_data = {
+            k.replace("_", " ").title(): v
+            for k, v in report.target_classification.breakdown.items()
+        }
+        ctx.bar_chart(cls_data)
+
+    with col_export:
+        ctx.markdown("#### 📑 Executive Intelligence Report Export")
+        ctx.caption("Export high-fidelity reports for physical security audit boards and executive leadership.")
+
+        csv_str = engine.export_csv()
+        json_str = json.dumps(engine.export_json(), indent=2)
+
+        ctx.download_button(
+            label="📥 Download Tactical Intelligence Report (CSV)",
+            data=csv_str,
+            file_name="tactical_perimeter_analytics.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        ctx.download_button(
+            label="📥 Download Tactical Intelligence Report (JSON)",
+            data=json_str,
+            file_name="tactical_perimeter_analytics.json",
+            mime="application/json",
+            use_container_width=True,
+        )

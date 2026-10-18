@@ -55,6 +55,25 @@ def render_live_monitor(
             use_container_width=True,
             caption=f"Camera Feed ({w}x{h}) | People Visible: {state.active_track_count} | Frame: {state.frame_index}",
         )
+
+        # Clear beginner-friendly visual legend
+        legend_html = (
+            '<div style="background: #0f172a; border: 1px solid #334155; border-radius: 6px; '
+            'padding: 8px 12px; margin-top: 6px; display: flex; justify-content: space-between; '
+            'align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11px;">'
+            '<div style="display: flex; align-items: center; gap: 6px;">'
+            '<span style="display: inline-block; width: 12px; height: 12px; background: rgba(239, 68, 68, 0.4); border: 2px solid #ef4444; border-radius: 2px;"></span>'
+            '<strong style="color: #ef4444;">RED ZONE:</strong> '
+            '<span style="color: #cbd5e1;">Restricted Facility Boundary (High Security • 5s Max Dwell)</span>'
+            '</div>'
+            '<div style="display: flex; align-items: center; gap: 6px;">'
+            '<span style="display: inline-block; width: 12px; height: 12px; background: rgba(16, 185, 129, 0.4); border: 2px solid #10b981; border-radius: 2px;"></span>'
+            '<strong style="color: #10b981;">GREEN ZONE:</strong> '
+            '<span style="color: #cbd5e1;">Courtyard Perimeter Transit (Standard Walkway Corridor)</span>'
+            '</div>'
+            '</div>'
+        )
+        ctx.markdown(legend_html, unsafe_allow_html=True)
     else:
         # Sleek CSS Standby Surveillance Console
         standby_html = (

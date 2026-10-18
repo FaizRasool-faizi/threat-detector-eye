@@ -83,6 +83,7 @@ class EventEngine:
         # State storage
         self._object_states: Dict[Tuple[int, str], ObjectZoneState] = {}
         self._crowd_states: Dict[str, ZoneCrowdState] = {}
+        self._anomaly_cooldowns: Dict[str, float] = {}
 
     @classmethod
     def from_config(cls, config_path: Union[str, Path] = "configs/events.yaml") -> "EventEngine":
@@ -94,6 +95,7 @@ class EventEngine:
         """Clear all tracking states and cooldown timers."""
         self._object_states.clear()
         self._crowd_states.clear()
+        self._anomaly_cooldowns.clear()
 
     def is_event_enabled(self, event_type: str) -> bool:
         """Check if an event type is enabled in the configuration."""
@@ -110,6 +112,7 @@ class EventEngine:
         active_tracks: List[TrackedObject],
         timestamp: Optional[float] = None,
         frame_idx: Optional[int] = None,
+        motion_profiles: Optional[Dict[int, Any]] = None,
     ) -> List[PerimeterEvent]:
         """Evaluate spatial-temporal transitions and emit perimeter events.
 
@@ -118,6 +121,7 @@ class EventEngine:
             active_tracks: List of active TrackedObject instances in current frame.
             timestamp: Deterministic video time in seconds (or wall-clock if None).
             frame_idx: Current frame sequence index.
+            motion_profiles: Optional mapping of track_id to TrackMotionProfile from MotionAnalyticsEngine.
 
         Returns:
             List of emitted PerimeterEvent instances.
@@ -336,5 +340,74 @@ class EventEngine:
                 else:
                     # Dropped below limit -> reset transition state
                     c_state.over_limit = False
+
+        # -------------------------------------------------------------
+        # 5: Evaluate Micro-Behavioral Anomalies (Motion Profiles)
+        # -------------------------------------------------------------
+        if motion_profiles:
+            for tid, prof in motion_profiles.items():
+                track = active_track_map.get(tid)
+                if not track:
+                    continue
+
+                # 5A: Critical Boundary Sprinting / Approach Velocity
+                if getattr(prof, "is_critical_approach", False) and self.is_event_enabled("APPROACH_VELOCITY_CRITICAL"):
+                    cooldown = float(self.rules.get("APPROACH_VELOCITY_CRITICAL", {}).get("cooldown_seconds", 3.0))
+                    app_key = f"approach_{tid}"
+                    last_app = self._anomaly_cooldowns.get(app_key, -100.0)
+
+                    if (current_time - last_app) >= cooldown:
+                        self._anomaly_cooldowns[app_key] = current_time
+                        b_name = getattr(prof, "nearest_boundary_name", "Perimeter Boundary")
+                        events.append(
+                            PerimeterEvent(
+                                timestamp=current_time,
+                                frame_idx=current_frame,
+                                event_type="APPROACH_VELOCITY_CRITICAL",
+                                severity=self.get_event_severity("APPROACH_VELOCITY_CRITICAL", "HIGH"),
+                                zone_id=b_name,
+                                zone_name=b_name,
+                                track_id=tid,
+                                object_class=track.class_name,
+                                confidence=track.confidence,
+                                details={
+                                    "speed_px_per_sec": round(getattr(prof, "speed_px_per_sec", 0.0), 1),
+                                    "approach_velocity": round(getattr(prof, "approach_velocity", 0.0), 1),
+                                    "approach_angle_deg": round(getattr(prof, "approach_angle_deg", 0.0), 1),
+                                    "time_to_boundary_sec": round(prof.time_to_boundary_sec, 2) if getattr(prof, "time_to_boundary_sec", None) is not None else None,
+                                    "distance_px": round(getattr(prof, "distance_to_nearest_boundary", 0.0), 1),
+                                    "boundary_name": b_name,
+                                },
+                            )
+                        )
+
+                # 5B: Perimeter Reconnaissance / Fence Pacing
+                if getattr(prof, "is_pacing", False) and self.is_event_enabled("PERIMETER_RECON_PACING"):
+                    p_cooldown = float(self.rules.get("PERIMETER_RECON_PACING", {}).get("cooldown_seconds", 8.0))
+                    pace_key = f"pacing_{tid}"
+                    last_pace = self._anomaly_cooldowns.get(pace_key, -100.0)
+
+                    if (current_time - last_pace) >= p_cooldown:
+                        self._anomaly_cooldowns[pace_key] = current_time
+                        b_name = getattr(prof, "nearest_boundary_name", "Perimeter Boundary")
+                        events.append(
+                            PerimeterEvent(
+                                timestamp=current_time,
+                                frame_idx=current_frame,
+                                event_type="PERIMETER_RECON_PACING",
+                                severity=self.get_event_severity("PERIMETER_RECON_PACING", "MEDIUM"),
+                                zone_id=b_name,
+                                zone_name=b_name,
+                                track_id=tid,
+                                object_class=track.class_name,
+                                confidence=track.confidence,
+                                details={
+                                    "pacing_reversals": getattr(prof, "pacing_reversals", 0),
+                                    "pacing_score": round(getattr(prof, "pacing_score", 0.0), 2),
+                                    "boundary_name": b_name,
+                                    "distance_px": round(getattr(prof, "distance_to_nearest_boundary", 0.0), 1),
+                                },
+                            )
+                        )
 
         return events

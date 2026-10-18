@@ -64,3 +64,33 @@ Desktop.ini
 
 # Streamlit config / cache
 .streamlit/
+
+# Node & Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+*.tsbuildinfo
+
+# Databases & SQLite
+*.db
+*.db-wal
+*.db-shm
+*.db.bak
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Temp & Scratch & Logs
+scratch/
+test
+test.png
+*.log
+outputs/*.log
+outputs/*.png
+outputs/*.jpg
+outputs/*.txt
+outputs/*.js
+outputs/evidence/
+outputs/models/
+outputs/screenshots/

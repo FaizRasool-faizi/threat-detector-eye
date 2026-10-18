@@ -235,7 +235,7 @@ def test_rendering_output_validation(sample_convex_zone_abs: Zone) -> None:
     assert np.any(annotated[200, 200] > 0)
 
 
-def test_real_video_zones_integration() -> None:
+def test_real_video_zones_integration(tmp_path) -> None:
     """Real-video integration test running YOLO, ByteTrack, ZoneManager, and video export."""
     from pathlib import Path
     import cv2
@@ -246,8 +246,7 @@ def test_real_video_zones_integration() -> None:
 
     root = get_project_root()
     video_source = root / "recordings" / "input" / "sample_short.mp4"
-    output_path = root / "outputs" / "videos" / "test_zones_output.mp4"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path = tmp_path / "test_zones_output.mp4"
 
     detector = YOLODetector.from_config(load_settings())
     tracker = ByteTracker.from_config(frame_rate=10)
@@ -315,3 +314,254 @@ def test_real_video_zones_integration() -> None:
     assert h == meta.height
     assert f_count == 50
 
+
+# =============================================================================
+# HIERARCHICAL PERIMETER DEFENSE & MULTI-ZONE TESTS (TASK 6)
+# =============================================================================
+
+from datetime import datetime
+from src.zones.zone import ZoneTier, normalize_tier_name
+
+
+def test_zone_tier_classification_and_normalization():
+    """Test ZoneTier hierarchy mapping and numeric rankings."""
+    assert normalize_tier_name("EARLY_WARNING") == ZoneTier.EARLY_WARNING.value
+    assert normalize_tier_name("warning") == ZoneTier.EARLY_WARNING.value
+    assert normalize_tier_name("sterile_buffer") == ZoneTier.STERILE_BUFFER.value
+    assert normalize_tier_name("restricted") == ZoneTier.RESTRICTED_CORE.value
+    assert normalize_tier_name("transit") == ZoneTier.TRANSIT_CORRIDOR.value
+
+    z_warn = Zone(
+        zone_id="z_w",
+        name="Warn",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        tier=ZoneTier.EARLY_WARNING,
+    )
+    z_buf = Zone(
+        zone_id="z_b",
+        name="Buf",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        tier=ZoneTier.STERILE_BUFFER,
+    )
+    z_core = Zone(
+        zone_id="z_c",
+        name="Core",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        tier=ZoneTier.RESTRICTED_CORE,
+    )
+
+    assert z_warn.tier_level == 1
+    assert z_buf.tier_level == 3
+    assert z_core.tier_level == 4
+    assert z_core.threat_weight > z_warn.threat_weight
+
+
+def test_zone_class_authorization_filters():
+    """Test allowed and prohibited class enforcement."""
+    # Zone allowing only pedestrians
+    z_ped_only = Zone(
+        zone_id="z_ped",
+        name="Pedestrian Walkway",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (100, 0), (100, 100), (0, 100)],
+        allowed_classes=["person"],
+    )
+    assert z_ped_only.is_class_authorized("person") is True
+    assert z_ped_only.is_class_authorized("car") is False
+    assert z_ped_only.is_class_authorized("truck") is False
+
+    # Zone explicitly prohibiting heavy vehicles
+    z_no_trucks = Zone(
+        zone_id="z_notruck",
+        name="No Trucks",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (100, 0), (100, 100), (0, 100)],
+        prohibited_classes=["truck", "bus"],
+    )
+    assert z_no_trucks.is_class_authorized("car") is True
+    assert z_no_trucks.is_class_authorized("person") is True
+    assert z_no_trucks.is_class_authorized("truck") is False
+
+    # Sterile buffer with zero tolerance (allowed_classes = [])
+    z_sterile = Zone(
+        zone_id="z_zero",
+        name="Sterile Buffer",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (100, 0), (100, 100), (0, 100)],
+        tier=ZoneTier.STERILE_BUFFER,
+        allowed_classes=[],
+    )
+    assert z_sterile.is_class_authorized("person") is False
+    assert z_sterile.is_class_authorized("car") is False
+
+
+def test_zone_active_schedules():
+    """Test time-based lockdown schedules and overnight spanning."""
+    # 1. Daytime schedule: 09:00 to 17:00
+    z_day = Zone(
+        zone_id="z_day",
+        name="Office Hours",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        active_schedule={"start_time": "09:00", "end_time": "17:00"},
+    )
+    dt_active = datetime(2026, 9, 29, 14, 30)  # 14:30 -> Active
+    dt_inactive = datetime(2026, 9, 29, 21, 00)  # 21:00 -> Inactive
+    assert z_day.is_schedule_active(dt_active) is True
+    assert z_day.is_schedule_active(dt_inactive) is False
+
+    # 2. Overnight lockdown: 18:00 to 06:00
+    z_night = Zone(
+        zone_id="z_night",
+        name="Night Lockdown",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        active_schedule={"start_time": "18:00", "end_time": "06:00"},
+    )
+    dt_late = datetime(2026, 9, 29, 23, 15)  # 23:15 -> Active
+    dt_early = datetime(2026, 9, 30, 3, 30)   # 03:30 -> Active
+    dt_midday = datetime(2026, 9, 29, 12, 0)  # 12:00 -> Inactive
+    assert z_night.is_schedule_active(dt_late) is True
+    assert z_night.is_schedule_active(dt_early) is True
+    assert z_night.is_schedule_active(dt_midday) is False
+
+    # 3. Day of week filter: Weekend only
+    z_weekend = Zone(
+        zone_id="z_wknd",
+        name="Weekend Lock",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(0, 0), (10, 0), (10, 10), (0, 10)],
+        active_schedule={"days": ["sat", "sun"]},
+    )
+    dt_tuesday = datetime(2026, 9, 29, 12, 0)  # Tuesday
+    dt_sunday = datetime(2026, 10, 4, 12, 0)   # Sunday
+    assert z_weekend.is_schedule_active(dt_tuesday) is False
+    assert z_weekend.is_schedule_active(dt_sunday) is True
+
+
+def test_zone_manager_hierarchical_transition_and_escalation():
+    """Test multi-zone tracking detecting intruder transition and threat escalation."""
+    z1_warn = Zone(
+        zone_id="z_approach",
+        name="Approach Corridor",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(100, 100), (200, 100), (200, 300), (100, 300)],
+        tier=ZoneTier.EARLY_WARNING,
+        active=True,
+    )
+    z2_buf = Zone(
+        zone_id="z_buffer",
+        name="Sterile Buffer",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(200, 100), (300, 100), (300, 300), (200, 300)],
+        tier=ZoneTier.STERILE_BUFFER,
+        active=True,
+    )
+    z3_core = Zone(
+        zone_id="z_core",
+        name="Restricted Core",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(300, 100), (400, 100), (400, 300), (300, 300)],
+        tier=ZoneTier.RESTRICTED_CORE,
+        active=True,
+    )
+
+    zm = ZoneManager([z1_warn, z2_buf, z3_core])
+
+    # Frame 1: Track 50 is in Approach Corridor (EARLY_WARNING)
+    tr1 = TrackedObject(
+        track_id=50,
+        class_id=0,
+        class_name="person",
+        confidence=0.95,
+        box=(140, 190, 160, 210),
+        bottom_center=(150, 200),
+    )
+    res1 = zm.evaluate([tr1], 640, 480, frame_idx=1)
+    assert res1.is_object_in_zone(50, "z_approach") is True
+    assert res1.has_escalation is False
+
+    # Frame 2: Track 50 moves into Sterile Buffer (STERILE_BUFFER) -> Escalation!
+    tr2 = TrackedObject(
+        track_id=50,
+        class_id=0,
+        class_name="person",
+        confidence=0.95,
+        box=(240, 190, 260, 210),
+        bottom_center=(250, 200),
+        previous_bottom_center=(150, 200),
+    )
+    res2 = zm.evaluate([tr2], 640, 480, frame_idx=2)
+    assert res2.is_object_in_zone(50, "z_buffer") is True
+    assert res2.has_escalation is True
+    assert len(res2.escalations) == 1
+    esc = res2.escalations[0]
+    assert esc.from_zone_id == "z_approach"
+    assert esc.to_zone_id == "z_buffer"
+    assert esc.is_escalation is True
+
+    # Frame 3: Track 50 breaches into Restricted Core -> Further critical escalation!
+    tr3 = TrackedObject(
+        track_id=50,
+        class_id=0,
+        class_name="person",
+        confidence=0.95,
+        box=(340, 190, 360, 210),
+        bottom_center=(350, 200),
+        previous_bottom_center=(250, 200),
+    )
+    res3 = zm.evaluate([tr3], 640, 480, frame_idx=3)
+    assert res3.is_object_in_zone(50, "z_core") is True
+    assert res3.has_escalation is True
+    assert res3.escalations[0].to_zone_tier == ZoneTier.RESTRICTED_CORE.value
+
+
+def test_zone_manager_unauthorized_detection_and_strobe():
+    """Test that unauthorized classes or off-hours presence triggers violation flags."""
+    z_ped = Zone(
+        zone_id="z_ped_lane",
+        name="Pedestrian Walkway",
+        description="",
+        coordinate_mode="absolute",
+        raw_polygon=[(100, 100), (300, 100), (300, 300), (100, 300)],
+        tier=ZoneTier.TRANSIT_CORRIDOR,
+        allowed_classes=["person"],  # Vehicles strictly unauthorized!
+        active=True,
+    )
+    zm = ZoneManager([z_ped])
+
+    # Unauthorized vehicle detected in pedestrian lane
+    car_track = TrackedObject(
+        track_id=88,
+        class_id=2,
+        class_name="car",
+        confidence=0.90,
+        box=(180, 180, 220, 220),
+        bottom_center=(200, 200),
+    )
+    res = zm.evaluate([car_track], 640, 480, frame_idx=1)
+    assert res.has_unauthorized is True
+    assert len(res.unauthorized_detections) == 1
+    assert res.unauthorized_detections[0]["track_id"] == 88
+    assert res.unauthorized_detections[0]["reason"] == "CLASS_PROHIBITED"
+
+    # Annotation verification: renders alert
+    canvas = np.zeros((480, 640, 3), dtype=np.uint8)
+    annotated = zm.annotate(canvas, res)
+    assert annotated.shape == (480, 640, 3)
+    assert np.any(annotated[:, :, 2] > 0)  # Red channel active

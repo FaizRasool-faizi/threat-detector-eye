@@ -7,14 +7,45 @@ app:
 hardware:
   device: "cuda:0"        # 'cuda:0' or 'cpu'
   gpu_device_id: 0
+  arduino:
+    enabled: true
+    port: null            # null for auto-detect (CH340/FTDI), or specific port like "COM3"
+    baud_rate: 115200
+    timeout_seconds: 1.0
+    auto_reconnect: true
 
 detection:
   model_type: "yolo11n"   # Official Ultralytics 8.4 architecture
   model_path: "models/pretrained/yolo11n.pt"
   confidence_threshold: 0.35
   iou_threshold: 0.45
-  target_classes: [0]     # 0: person in COCO dataset
+  target_classes: [0, 1, 2, 3, 4, 5, 7, 24, 26, 28, 43] # 4: airplane/drone, 43: knife, 100: gun
   imgsz: 640
+  warmup: true
+  class_thresholds:
+    0: 0.35    # person
+    1: 0.35    # bicycle
+    2: 0.35    # car
+    3: 0.35    # motorcycle
+    4: 0.30    # airplane / drone / UAV
+    5: 0.35    # bus
+    7: 0.35    # truck
+    24: 0.45   # backpack (elevated confidence to prevent false alarms)
+    26: 0.45   # handbag
+    28: 0.45   # suitcase
+    43: 0.40   # knife
+  categories:
+    PERSON: [0]
+    VEHICLE: [1, 2, 3, 5, 7]
+    OBJECT: [24, 26, 28]
+    WEAPON: [43, 100] # COCO class 43 = knife, 100 = firearm/gun
+    DRONE: [4]        # COCO class 4 = airplane / drone / UAV
+  enabled_categories: ["PERSON", "VEHICLE", "OBJECT", "WEAPON", "DRONE"]
+  weapon_model_path: "models/custom/weapon_yolov8n.pt"
+  weapon_confidence_threshold: 0.35
+  license_plate:
+    enabled: true
+    ocr_model: "cct-xs-v2-global-model"
 
 tracking:
   tracker_type: "bytetrack"
@@ -23,6 +54,8 @@ tracking:
   minimum_matching_threshold: 0.8
   minimum_consecutive_frames: 1
   trajectory_length: 30
+  class_history_length: 30
+  confidence_smoothing_alpha: 0.4
   reference_point: "bottom_center"  # Reference point on bounding box for zone calculations
 
 input:
@@ -30,11 +63,16 @@ input:
   fps_limit: null         # null for original speed, or float to throttle
   reconnect_attempts: 3
   reconnect_delay_seconds: 2.0
+  async_ingestion:
+    enabled: false         # default false for deterministic file tests, enabled for live RTSP
+    buffer_size: 2         # Double-buffered ring buffer: drops stale frames, keeps freshest
+    rtsp_transport: "tcp"  # "tcp" or "udp"
+    low_latency_flags: true
 
 mobile_camera:
-  enabled: false
+  enabled: true
   source_type: "rtsp"     # "rtsp" or "http" (MJPEG)
-  url: "rtsp://192.168.1.100:8554/live"  # Generic template placeholder; configure with mobile IP/port
+  url: "rtsp://admin:admin@10.200.79.95:8554/live/0"  # Connected mobile IP camera stream
   reconnect:
     enabled: true
     max_attempts: 3
@@ -44,8 +82,16 @@ mobile_camera:
 outputs:
   video_output_dir: "outputs/videos"
   snapshot_output_dir: "outputs/snapshots"
+  crop_output_dir: "outputs/snapshots/crops"
+  evidence_clips_dir: "outputs/evidence_clips"
   reports_output_dir: "outputs/reports"
   save_annotated_video: true
+
+storage:
+  enabled: true
+  db_path: "data/perimeter.db"
+  wal_mode: true
+  busy_timeout_ms: 5000
 
 logging:
   enabled: true
@@ -77,10 +123,10 @@ analytics:
 dashboard:
   enabled: true
   title: "Perimeter Situational Awareness Monitor"
-  default_source_type: "recorded" # "recorded", "webcam", "rtsp"
+  default_source_type: "rtsp" # "recorded", "webcam", "rtsp"
   default_recorded_path: "recordings/input/sample_perimeter.mp4"
   default_webcam_index: 0
-  default_rtsp_url: "rtsp://192.168.1.100:8554/live"
+  default_rtsp_url: "rtsp://admin:admin@10.200.79.95:8554/live/0"
   max_recent_events: 50
   max_recent_snapshots: 8
   show_zones: true
@@ -88,5 +134,3 @@ dashboard:
   show_alerts: true
   save_snapshots: true
   logging_enabled: true
-
-

@@ -1,5 +1,11 @@
 # Perimeter Awareness Event Engine & Alert System Rules
 
+incidents:
+  # Correlate closed demo/replay incidents inside this window; active cases
+  # continue to reuse their identity regardless of elapsed time.
+  dedup_window_seconds: 300
+  clear_cooldown_seconds: 60
+
 alerts:
   enabled: true
   audio:
@@ -9,10 +15,27 @@ alerts:
   snapshots:
     enabled: true
     output_dir: "outputs/snapshots"
+    crop_dir: "outputs/snapshots/crops"
+    crop_padding_pct: 0.20
+    enable_crops: true
     jpeg_quality: 90
     max_files: 500
     include_full_frame: true
+  evidence_vault:
+    enabled: true
+    video_clips_dir: "outputs/evidence_clips"
+    pre_buffer_seconds: 2.0
+    post_buffer_seconds: 3.0
+    target_fps: 25.0
+    max_clips: 100
+    burn_watermark: true
+    retention_days: 7
   severity_colors:
+    P0: [0, 0, 255]       # Bright Red
+    P1: [0, 69, 255]      # Red-Orange
+    P2: [0, 165, 255]     # Orange
+    P3: [0, 215, 255]     # Gold / Amber
+    P4: [255, 191, 0]     # Sky Blue
     HIGH: [0, 0, 255]     # Red (BGR)
     MEDIUM: [0, 165, 255] # Orange (BGR)
     LOW: [255, 191, 0]    # Deep Sky Blue (BGR)
@@ -45,5 +68,26 @@ events:
     severity: "HIGH"
     zone_count_limit: 3
     cooldown_seconds: 10.0
+    trigger_alert: true
+    capture_snapshot: true
+
+  APPROACH_VELOCITY_CRITICAL:
+    enabled: true
+    severity: "HIGH"
+    cooldown_seconds: 3.0
+    trigger_alert: true
+    capture_snapshot: true
+
+  PERIMETER_RECON_PACING:
+    enabled: true
+    severity: "MEDIUM"
+    cooldown_seconds: 8.0
+    trigger_alert: true
+    capture_snapshot: true
+
+  VIRTUAL_TRIPWIRE_BREACH:
+    enabled: true
+    severity: "CRITICAL"
+    cooldown_seconds: 5.0
     trigger_alert: true
     capture_snapshot: true

@@ -33,6 +33,8 @@ class VideoStream:
         target_fps: Optional[float] = None,
         reconnect_attempts: int = 0,
         reconnect_delay_seconds: float = 1.0,
+        async_mode: bool = False,
+        buffer_size: int = 2,
     ) -> None:
         """Initialize video stream.
 
@@ -42,6 +44,8 @@ class VideoStream:
             target_fps: Optional target FPS to throttle reading speed.
             reconnect_attempts: Maximum retry attempts on live stream disconnection (0 = disabled).
             reconnect_delay_seconds: Delay in seconds between reconnection attempts.
+            async_mode: If True, uses non-blocking background grabber with ring buffer.
+            buffer_size: Ring buffer capacity when async_mode is active (default 2).
 
         Raises:
             FileNotFoundError: If a file path is provided but does not exist.
@@ -52,12 +56,18 @@ class VideoStream:
         self.target_fps = target_fps
         self.reconnect_attempts = max(0, reconnect_attempts)
         self.reconnect_delay_seconds = max(0.0, reconnect_delay_seconds)
+        self.async_mode = async_mode
+        self.buffer_size = buffer_size
+        self._worker = None
         self.resolved_source, self.is_live = self._resolve_source(source)
 
         self._cap = cv2.VideoCapture(self.resolved_source)
         if not self._cap.isOpened():
             self.release()
             raise RuntimeError(f"Failed to open video source: {self.raw_source}")
+
+        if self.async_mode:
+            self.start_async(buffer_size=self.buffer_size)
 
         # Extract and sanitize video properties
         raw_fps = self._cap.get(cv2.CAP_PROP_FPS)
@@ -197,12 +207,61 @@ class VideoStream:
                 pass
         return False
 
+    def start_async(self, buffer_size: Optional[int] = None) -> "VideoStream":
+        """Start non-blocking background frame grabber with ring buffering."""
+        from src.input.threaded_capture import ThreadedCaptureWorker
+        buf_size = buffer_size if buffer_size is not None else self.buffer_size
+        if self._worker is None or not self._worker.is_running():
+            self._worker = ThreadedCaptureWorker(
+                source=self.resolved_source,
+                cap=self._cap,
+                buffer_size=buf_size,
+                reconnect_attempts=self.reconnect_attempts,
+                reconnect_delay_seconds=self.reconnect_delay_seconds,
+            )
+            self._worker.start()
+            self.async_mode = True
+        return self
+
+    def stop_async(self) -> None:
+        """Stop background capture worker without closing underlying stream."""
+        if self._worker is not None:
+            self._worker.stop()
+            self._worker = None
+            self.async_mode = False
+
+    @property
+    def telemetry(self):
+        """Operational health telemetry container."""
+        from src.input.threaded_capture import CaptureTelemetry, StreamStatus
+        if self._worker is not None:
+            return self._worker.get_telemetry()
+        return CaptureTelemetry(
+            status=StreamStatus.STREAMING if self.is_opened else StreamStatus.DISCONNECTED,
+            ingestion_fps=self.fps,
+            read_fps=self.fps,
+            frames_decoded=self._current_frame_index,
+        )
+
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
         """Read a single frame from the stream.
+
+        When async_mode is active, reads atomically from the ring buffer without blocking.
+        Otherwise reads synchronously via OpenCV.
 
         Returns:
             Tuple of (success_boolean, frame_ndarray_or_None).
         """
+        if self._worker is not None:
+            ret, frame = self._worker.read(timeout=0.1)
+            if ret and frame is not None:
+                self._current_frame_index += 1
+                return True, frame
+            # If worker has stopped and ring buffer is drained
+            if not self._worker.is_running() and self._worker._ring_buffer.size == 0:
+                return False, None
+            return False, None
+
         if not self.is_opened:
             if self.is_live and self.reconnect_attempts > 0:
                 if not self._attempt_reconnect():
@@ -257,7 +316,15 @@ class VideoStream:
         return False
 
     def release(self) -> None:
-        """Release the video capture hardware/file handle."""
+        """Release the video capture hardware/file handle and stop async worker."""
+        if self._worker is not None:
+            try:
+                self._worker.stop()
+            except Exception:
+                pass
+            self._worker = None
+            self.async_mode = False
+
         if self._cap is not None:
             self._cap.release()
             self._cap = None
@@ -298,6 +365,10 @@ class VideoStream:
             reconnect_attempts = mob_cfg.get("reconnect", {}).get("max_attempts", reconnect_attempts)
             reconnect_delay = mob_cfg.get("reconnect", {}).get("delay_seconds", reconnect_delay)
 
+        async_cfg = input_cfg.get("async_ingestion", {})
+        async_mode = kwargs.pop("async_mode", async_cfg.get("enabled", False))
+        buffer_size = kwargs.pop("buffer_size", async_cfg.get("buffer_size", 2))
+
         # Allow kwargs to override
         final_source = kwargs.pop("source", source)
         final_target_fps = kwargs.pop("target_fps", target_fps)
@@ -309,6 +380,8 @@ class VideoStream:
             target_fps=final_target_fps,
             reconnect_attempts=final_reconnect_attempts,
             reconnect_delay_seconds=final_reconnect_delay,
+            async_mode=async_mode,
+            buffer_size=buffer_size,
             **kwargs,
         )
 

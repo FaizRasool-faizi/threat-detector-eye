@@ -69,7 +69,7 @@ class EventLogRecord:
 
 
 class EventLogger:
-    """Thread-safe, buffered event logger supporting CSV and JSON Lines formats."""
+    """Thread-safe, buffered event logger supporting CSV, JSON Lines, and SQLite persistence."""
 
     def __init__(
         self,
@@ -79,6 +79,8 @@ class EventLogger:
         flush_interval: int = 10,
         append: bool = True,
         max_log_size_mb: int = 50,
+        log_to_db: bool = True,
+        db_manager: Optional[Any] = None,
     ) -> None:
         """Initialize EventLogger.
 
@@ -89,11 +91,25 @@ class EventLogger:
             flush_interval: Number of events to buffer before auto-flushing to disk.
             append: If True, appends to existing log files; if False, overwrites.
             max_log_size_mb: Maximum size in MB before rotating log files.
+            log_to_db: Whether to persist events to the relational SQLite database.
+            db_manager: Optional DatabaseManager instance; defaults to global singleton.
         """
         self.enabled = enabled
         self.flush_interval = max(1, flush_interval)
         self.append = append
         self.max_bytes = max(1, max_log_size_mb) * 1024 * 1024
+        self.log_to_db = log_to_db
+
+        if db_manager is not None:
+            self.db_manager = db_manager
+        elif self.log_to_db:
+            try:
+                from src.storage.db_manager import db_manager as default_db
+                self.db_manager = default_db
+            except Exception:
+                self.db_manager = None
+        else:
+            self.db_manager = None
 
         # Resolve paths relative to project root
         root = get_project_root()
@@ -119,6 +135,7 @@ class EventLogger:
         """Instantiate EventLogger directly from application settings."""
         settings = load_settings(config_path)
         log_cfg = settings.get("logging", {})
+        storage_cfg = settings.get("storage", {})
 
         return cls(
             csv_path=log_cfg.get("events_csv", "logs/events.csv"),
@@ -127,6 +144,7 @@ class EventLogger:
             flush_interval=int(log_cfg.get("flush_interval", 10)),
             append=bool(log_cfg.get("append", True)),
             max_log_size_mb=int(log_cfg.get("max_log_size_mb", 50)),
+            log_to_db=bool(storage_cfg.get("enabled", True)),
         )
 
     def _truncate_files(self) -> None:
@@ -226,6 +244,45 @@ class EventLogger:
             return None
 
         record = self._event_to_record(event, alert_decision)
+
+        # Relational database persistence (only for real security breaches & triggered alerts)
+        if (
+            self.log_to_db
+            and self.db_manager is not None
+            and (record.alert_triggered or str(record.severity).upper() in ("HIGH", "CRITICAL"))
+        ):
+            try:
+                from src.storage.models import IncidentRecord
+                snap_path = record.snapshot_path or ""
+                sev_upper = str(record.severity).upper()
+                sev_map = {"HIGH": ("P1", 85.0), "MEDIUM": ("P2", 60.0), "LOW": ("P3", 35.0)}
+                threat_level, threat_score = sev_map.get(sev_upper, ("P3", 30.0))
+
+                # Escalate if restricted zone
+                zone_str = f"{record.zone_id} {record.zone_name}".upper()
+                if "RESTRICTED" in zone_str and sev_upper == "HIGH":
+                    threat_level, threat_score = "P0", 95.0
+
+                incident_id = f"inc_{record.frame_index}_{record.track_id if record.track_id is not None else 'zone'}_{int(float(record.timestamp) * 1000)}"
+                incident_rec = IncidentRecord(
+                    id=incident_id,
+                    event_type=record.event_type,
+                    timestamp=float(record.timestamp),
+                    camera_id=str(event.details.get("camera_id")) if event.details.get("camera_id") else None,
+                    zone_id=record.zone_id,
+                    threat_level=threat_level,
+                    threat_score=threat_score,
+                    object_class=record.object_class,
+                    track_id=record.track_id,
+                    confidence=record.confidence,
+                    status="DETECTED",
+                    snapshot_path=snap_path,
+                    details=event.details if hasattr(event, "details") and isinstance(event.details, dict) else {},
+                )
+                self.db_manager.log_incident(incident_rec)
+            except Exception:
+                # DB logging must never interrupt primary logging or video processing
+                pass
 
         with self._lock:
             self._buffer.append(record)

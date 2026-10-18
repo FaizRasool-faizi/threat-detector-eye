@@ -66,6 +66,12 @@ def validate_settings(settings: Dict[str, Any]) -> List[str]:
         if not isinstance(imgsz, int) or imgsz <= 0:
             issues.append(f"detection.imgsz must be a positive integer, got {imgsz}")
 
+    class_thresh = det.get("class_thresholds")
+    if class_thresh is not None and isinstance(class_thresh, dict):
+        for cid, thresh in class_thresh.items():
+            if not isinstance(thresh, (int, float)) or not (0.0 < float(thresh) <= 1.0):
+                issues.append(f"detection.class_thresholds[{cid}] must be between 0.0 and 1.0, got {thresh}")
+
     # Tracking validation
     trk = settings.get("tracking", {})
     trk_thresh = trk.get("track_activation_threshold")
@@ -168,11 +174,11 @@ def validate_events_config(events_config: Dict[str, Any]) -> List[str]:
 
     # Events validation
     ev_rules = events_config.get("events", {})
-    valid_severities = {"LOW", "MEDIUM", "HIGH"}
+    valid_severities = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
     for ev_name, rule in ev_rules.items():
         sev = rule.get("severity")
         if sev is not None and str(sev).upper() not in valid_severities:
-            issues.append(f"Event rule '{ev_name}' has invalid severity '{sev}' (must be LOW, MEDIUM, or HIGH)")
+            issues.append(f"Event rule '{ev_name}' has invalid severity '{sev}' (must be LOW, MEDIUM, HIGH, or CRITICAL)")
 
         cd = rule.get("cooldown_seconds")
         if cd is not None and (not isinstance(cd, (int, float)) or cd < 0):
