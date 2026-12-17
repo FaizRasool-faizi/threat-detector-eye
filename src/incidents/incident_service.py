@@ -8,6 +8,8 @@ and emits transition events to operational hooks.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
+from src.dispatch import simulated_dispatch
 import hashlib
 import os
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -235,6 +237,7 @@ class IncidentService:
         dispatch_info: Union[GuardDispatchInfo, DispatchGuardRequest],
         operator_id: Optional[str] = None,
         notes: str = "",
+        team_id: str = "",
     ) -> IncidentRecord:
         """Dispatch a security guard patrol to the physical breach location."""
         record = self.get_incident(incident_id)
@@ -264,14 +267,18 @@ class IncidentService:
             note_text = notes or dispatch_info.notes or f"Patrol {info.guard_callsign} dispatched to {info.target_zone}"
         elif isinstance(dispatch_info, GuardDispatchInfo):
             op = operator_id or dispatch_info.dispatched_by
-            info = dispatch_info
+            info = replace(dispatch_info, dispatched_by=op)
             note_text = notes or f"Patrol {info.guard_callsign} dispatched to {info.target_zone}"
         else:
             raise TypeError(f"Invalid dispatch_info type: {type(dispatch_info)}")
 
-        patch = {
-            "guard_dispatch": info.to_dict(),
-        }
+        receipt = simulated_dispatch(
+            operator_id=op, incident_id=incident_id, camera_id=record.camera_id,
+            channel=info.contact_channel or "Local simulation", callsign=info.guard_callsign,
+            team_id=team_id, officer=info.guard_name or "", threat_level=record.threat_level,
+            track_id=record.track_id or 0,
+        )
+        patch = {"guard_dispatch": info.to_dict(), "dispatch_record": receipt}
 
         self._commit_transition(incident_id, current_status, target_status, op, note_text, patch)
 
@@ -455,18 +462,20 @@ class IncidentService:
             end_time=end_time,
         )
 
-    def get_dossier(self, incident_id: str) -> Optional[Dict[str, Any]]:
+    def get_dossier(self, incident_id: str, *, snapshot_resolver=None) -> Optional[Dict[str, Any]]:
         """Build structured cryptographic dossier for an incident."""
         rec = self.get_incident(incident_id)
         if not rec:
             return None
+        if snapshot_resolver and rec.snapshot_path:
+            rec = replace(rec, snapshot_path=snapshot_resolver(rec.snapshot_path))
         audits = self.get_audit_history(incident_id)
         from src.analytics.dossier_generator import ForensicDossierGenerator
         return ForensicDossierGenerator.build_dossier_data(rec, audits)
 
-    def get_dossier_html(self, incident_id: str) -> Optional[str]:
+    def get_dossier_html(self, incident_id: str, *, snapshot_resolver=None) -> Optional[str]:
         """Generate court-admissible standalone HTML dossier."""
-        dossier = self.get_dossier(incident_id)
+        dossier = self.get_dossier(incident_id, snapshot_resolver=snapshot_resolver)
         if not dossier:
             return None
         from src.analytics.dossier_generator import ForensicDossierGenerator

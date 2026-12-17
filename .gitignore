@@ -63,7 +63,8 @@ Desktop.ini
 .DS_Store
 
 # Streamlit config / cache
-.streamlit/
+.streamlit/*
+!.streamlit/config.toml
 
 # Node & Frontend
 node_modules/

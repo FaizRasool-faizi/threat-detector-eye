@@ -51,7 +51,7 @@ export const SourceConfigModal: React.FC<SourceConfigModalProps> = ({
   const [camName, setCamName] = useState(currentCam?.name || "");
   const [locationName, setLocationName] = useState(currentCam?.location || "");
   const [sourceType, setSourceType] = useState<SourceKind>("rtsp");
-  const [streamUrl, setStreamUrl] = useState("rtsp://192.168.2.104:8554/live/0");
+  const [streamUrl, setStreamUrl] = useState("rtsp://192.168.100.42:8554/live/0");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [zonePreset, setZonePreset] = useState(
@@ -74,7 +74,7 @@ export const SourceConfigModal: React.FC<SourceConfigModalProps> = ({
           ? "recordings/input/sample_perimeter.mp4"
           : kind === "webcam"
           ? "0"
-          : "rtsp://192.168.2.104:8554/live/0")
+          : "rtsp://192.168.100.42:8554/live/0")
     );
     setStatusMsg("");
     setStatusOk(null);
@@ -234,7 +234,7 @@ export const SourceConfigModal: React.FC<SourceConfigModalProps> = ({
                 type="button"
                 onClick={() => {
                   setSourceType("rtsp");
-                  setStreamUrl("rtsp://192.168.2.104:8554/live/0");
+                  setStreamUrl("rtsp://192.168.100.42:8554/live/0");
                 }}
                 className={`p-3 rounded-lg border flex items-center gap-2.5 transition-all ${
                   sourceType === "rtsp"
@@ -307,7 +307,7 @@ export const SourceConfigModal: React.FC<SourceConfigModalProps> = ({
                   ? "recordings/input/sample_perimeter.mp4"
                   : sourceType === "webcam"
                   ? "0"
-                  : "rtsp://192.168.2.104:8554/live/0"
+                  : "rtsp://192.168.100.42:8554/live/0"
               }
             />
           </div>

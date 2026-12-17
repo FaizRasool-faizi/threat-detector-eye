@@ -140,3 +140,20 @@ CREATE TABLE IF NOT EXISTS camera_health_logs (
 
 CREATE INDEX IF NOT EXISTS idx_health_camera_id ON camera_health_logs(camera_id);
 CREATE INDEX IF NOT EXISTS idx_health_timestamp ON camera_health_logs(timestamp);
+
+CREATE TABLE IF NOT EXISTS operator_dispatches (
+    id TEXT PRIMARY KEY,
+    incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,
+    operator_id TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    channel TEXT NOT NULL,
+    receipt TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    acknowledged_by TEXT,
+    acknowledged_at TEXT,
+    debrief_json TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_operator_dispatches_created
+    ON operator_dispatches(created_at DESC, id);

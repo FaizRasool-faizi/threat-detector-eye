@@ -4,15 +4,21 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import os
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 
 import asyncio
 from src.api.routers import analytics, cameras, incidents, streams, tripwires, zones, gis, agents
+from src.api.access import AccessPolicy, allowed_origins, router as auth_router
+from src.api.evidence import evidence_response
 from src.api.routers.cameras import camera_manager
+from src.auth import SessionStore, load_accounts
 from src.cameras.pipeline_coordinator import PipelineCoordinator
 from src.storage.db_seeder import seed_default_zones_and_tripwires
 from src.storage.db_manager import DatabaseManager, db_manager
@@ -63,16 +69,8 @@ async def lifespan(app: FastAPI):
     coordinator = None
     try:
         database.init_db()
-        try:
-            database.deduplicate_incidents()
-        except Exception as e:
-            logger.warning("Could not deduplicate incidents on startup: %s", e)
-
-        try:
-            database.dispatch_all_incidents()
-        except Exception:
-            pass
-
+        app.state.sessions.initialize()
+        app.state.accounts = load_accounts()
         try:
             seed_default_zones_and_tripwires(database)
         except Exception as e:
@@ -107,6 +105,7 @@ def create_app(
     database: Optional[DatabaseManager] = None,
     *,
     start_background_services: Optional[bool] = None,
+    evidence_root: Path | None = None,
 ) -> FastAPI:
     """Create the API application.
 
@@ -135,20 +134,30 @@ def create_app(
     app.state.database = database
     app.state.isolated_database = isolated_database
     app.state.start_background_services = start_background_services
+    app.state.sessions = SessionStore(database)
 
-    # Configure CORS for modern web dashboards (React, Next.js, Streamlit, Electron)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    origins = allowed_origins()
+    app.add_middleware(AccessPolicy, origins=origins)
+    if origins:
+        app.add_middleware(
+            CORSMiddleware, allow_origins=origins, allow_credentials=True,
+            allow_methods=["GET", "HEAD", "POST", "PATCH", "DELETE"],
+            allow_headers=["Content-Type"],
+        )
 
-    # Mount static outputs directory for snapshots and evidence
-    outputs_dir = get_project_root() / "outputs"
-    outputs_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/outputs", StaticFiles(directory=str(outputs_dir)), name="outputs")
+    if evidence_root is None:
+        evidence_root = Path(os.getenv("PERIMETER_EVIDENCE_ROOT") or get_project_root() / "outputs")
+    app.state.evidence_root = evidence_root.resolve()
+
+    @app.api_route("/outputs/{artifact:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def get_output(artifact: str):
+        return evidence_response(app.state.evidence_root, artifact)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError):
+        if request.url.path.rstrip("/") == "/api/v1/auth/login":
+            return JSONResponse({"detail": "Invalid login input"}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     # Mount REST & Streaming routers under /api/v1
     app.include_router(cameras.router, prefix="/api/v1")
@@ -159,6 +168,11 @@ def create_app(
     app.include_router(streams.router, prefix="/api/v1")
     app.include_router(gis.router, prefix="/api/v1")
     app.include_router(agents.router, prefix="/api/v1")
+    app.include_router(auth_router)
+
+    @app.get("/healthz", tags=["System"])
+    def health():
+        return {"status": "ok"}
 
     @app.get("/", tags=["System"])
     def root():

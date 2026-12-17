@@ -20,6 +20,8 @@ from dashboard.utils.event_display import (
 def render_alert_center(
     state: DashboardState,
     container: Optional[Any] = None,
+    *,
+    can_acknowledge: bool = False,
 ) -> None:
     """Render the Security Alert Center.
 
@@ -33,7 +35,7 @@ def render_alert_center(
     with c_title:
         st.subheader("🚨 Security Alert Center")
     with c_action:
-        if state.current_alerts and any(not a.get("acknowledged", False) for a in state.current_alerts):
+        if can_acknowledge and state.current_alerts and any(not a.get("acknowledged", False) for a in state.current_alerts):
             if st.button("✓ Acknowledge All", key="btn_ack_all_main", use_container_width=True):
                 state.acknowledge_all()
                 st.rerun()
@@ -108,7 +110,7 @@ def render_alert_center(
             # Actions row for this alert
             col_ack, col_snap = st.columns([1, 1])
             with col_ack:
-                if not is_acked:
+                if can_acknowledge and not is_acked:
                     if st.button("Acknowledge", key=f"btn_ack_{alert_id}", use_container_width=True):
                         state.acknowledge_alert(alert_id)
                         st.rerun()

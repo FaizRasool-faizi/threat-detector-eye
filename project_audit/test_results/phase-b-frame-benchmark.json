@@ -1,0 +1,20 @@
+{
+  "platform": "Windows-10-10.0.26300-SP0",
+  "torch_version": "2.6.0+cu124",
+  "device": "cuda:0",
+  "device_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "video": "sample_short.mp4",
+  "weights": "yolo11n.pt",
+  "frame_size": [
+    768,
+    576
+  ],
+  "warmup_frames": 10,
+  "measured_frames": 40,
+  "target_fps": 20,
+  "budget_ms": 50.0,
+  "frames_within_budget": 40,
+  "p50_ms": 36.331,
+  "p95_ms": 43.628,
+  "max_ms": 44.904
+}

@@ -24,7 +24,7 @@ from src.analytics.motion_analytics import MotionAnalyticsEngine, TrackMotionPro
 from src.analytics.threat_engine import ThreatEngine, ThreatLevel
 from src.api.websocket_manager import ws_manager
 from src.cameras.camera_manager import CameraManager
-from src.agents.tactical_soc_agent import tactical_agent
+from src.cameras.frame_telemetry import format_tracks, format_tripwires, format_zones
 from src.hardware.arduino_controller import ArduinoController, HardwareAlertState
 from src.detection.detector import Detection, YOLODetector
 from src.events.event_engine import EventEngine, PerimeterEvent
@@ -502,14 +502,10 @@ class PipelineCoordinator:
 
         logger.info("PipelineCoordinator processing loop exited.")
 
-    def _process_camera_step(self, camera_id: str) -> None:
-        """Execute one complete CV cycle for a single camera: YOLO -> ByteTrack -> Zones -> Tripwires -> Events -> Threat -> SQLite -> WS."""
-        slot = self._get_or_create_slot(camera_id)
-
-        # 1. Grab Frame
-        success, frame = self._read_frame_for_camera(camera_id)
-        if not success or frame is None or frame.size == 0:
-            return
+    def _recorded_source_context(
+        self, camera_id: str, slot: _CameraPipelineSlot,
+    ) -> tuple[int, bool, str | None]:
+        """Track recorded-source replay so repeated playback does not reopen cases."""
         telemetry = self.camera_manager.get_camera_telemetry(camera_id)
         loop_count = (
             telemetry.loop_count
@@ -546,7 +542,6 @@ class PipelineCoordinator:
             or self._fallback_loop_counts.get(camera_id, 0) > 0
             or slot.has_looped
         )
-        is_background_demo = is_looping_video
         video_source_key: Optional[str] = None
         if is_looping_video and rec and rec.stream_url:
             source_path = Path(rec.stream_url)
@@ -575,6 +570,17 @@ class PipelineCoordinator:
         if slot.video_total_frames and slot.frame_idx > slot.video_total_frames:
             slot.has_looped = True
             loop_count = max(loop_count, 1)
+        return loop_count, is_looping_video, video_source_key
+
+    def _process_camera_step(self, camera_id: str) -> None:
+        """Execute one complete CV cycle for a single camera: YOLO -> ByteTrack -> Zones -> Tripwires -> Events -> Threat -> SQLite -> WS."""
+        slot = self._get_or_create_slot(camera_id)
+
+        # 1. Grab Frame
+        success, frame = self._read_frame_for_camera(camera_id)
+        if not success or frame is None or frame.size == 0:
+            return
+        loop_count, is_looping_video, video_source_key = self._recorded_source_context(camera_id, slot)
 
         t0 = time.perf_counter()
         now = time.time()
@@ -920,73 +926,6 @@ class PipelineCoordinator:
                     logger.debug("Incident creation note: %s", e)
                     continue
 
-                # Autonomous Tactical AI Agent Evaluation & Wireless Radio Dispatch
-                dispatch_dto = None
-                try:
-                    v_col = track_color_map.get(ev.track_id)
-                    v_pl = track_plate_map.get(ev.track_id, {}).get("plate_number") if track_plate_map.get(ev.track_id) else None
-                    p_col = track_apparel_map.get(ev.track_id)
-
-                    dispatch_rec = tactical_agent.evaluate_and_dispatch(
-                        camera_id=camera_id,
-                        event_type=ev.event_type,
-                        severity=th_lvl,
-                        object_class=ev.object_class,
-                        track_id=ev.track_id,
-                        zone_name=ev.zone_name,
-                        zone_tier=ev.details.get("tier"),
-                        is_armed=bool(getattr(dec.threat_assessment, "weapon_detected", False)) or (ev.object_class and ev.object_class.lower() in ("gun", "knife", "weapon")),
-                        weapon_type=getattr(dec.threat_assessment, "weapon_type", None),
-                        is_tripwire="TRIPWIRE" in ev.event_type.upper(),
-                        tripwire_name=ev.zone_name if "TRIPWIRE" in ev.event_type.upper() else None,
-                        speed_kmh=(getattr(m_prof, "speed_kmh", getattr(m_prof, "speed_px_per_sec", 0.0) / 10.0) if m_prof else 0.0),
-                        dwell_seconds=float(ev.details.get("dwell_duration_seconds", 0.0)),
-                        vehicle_color=v_col,
-                        license_plate=v_pl,
-                        apparel_color=p_col,
-                    )
-                    if dispatch_rec:
-                        dispatch_dto = dispatch_rec.to_dict()
-                        inc_record.details["dispatch_id"] = dispatch_rec.dispatch_id
-                        if v_col:
-                            inc_record.details["vehicle_color"] = v_col
-                        if v_pl:
-                            inc_record.details["license_plate"] = v_pl
-                        if p_col:
-                            inc_record.details["apparel_color"] = p_col
-                        inc_record.status = "GUARD_DISPATCHED"
-                        try:
-                            from src.incidents.schemas import GuardDispatchInfo
-                            self.incident_service.dispatch_guard(
-                                incident_id=inc_record.id,
-                                dispatch_info=GuardDispatchInfo(
-                                    guard_callsign=dispatch_rec.recipient_callsign,
-                                    target_zone=dispatch_rec.sector,
-                                    dispatched_by="TACTICAL_AI_AGENT",
-                                    guard_name=dispatch_rec.recipient_officer,
-                                    contact_channel=dispatch_rec.radio_channel,
-                                    priority=dispatch_rec.threat_level,
-                                    instructions=dispatch_rec.radio_transmission_text,
-                                ),
-                                operator_id="TACTICAL_AI_AGENT",
-                                notes=f"Autonomously dispatched to {dispatch_rec.recipient_callsign} over {dispatch_rec.radio_channel}",
-                            )
-                        except Exception as dex:
-                            logger.debug("Auto-dispatch transition note: %s", dex)
-
-                        # Broadcast distinct AGENT_WIRELESS_DISPATCH event
-                        self._broadcast_ws({
-                            "type": "AGENT_WIRELESS_DISPATCH",
-                            **dispatch_dto,
-                            "incident_id": inc_record.id,
-                            "status": "GUARD_DISPATCHED",
-                            "vehicle_color": v_col,
-                            "license_plate": v_pl,
-                            "apparel_color": p_col,
-                        })
-                except Exception as e:
-                    logger.error("Tactical agent autonomous dispatch error: %s", e, exc_info=True)
-
                 # Broadcast immediate alert notification
                 alert_payload = {
                     "type": "PERIMETER_ALERT",
@@ -1002,10 +941,10 @@ class PipelineCoordinator:
                     "message": dec.message,
                     "snapshot_path": dec.snapshot_path or "",
                     "thumbnail_path": dec.thumbnail_path or "",
-                    "dispatch": dispatch_dto,
-                    "vehicle_color": v_col,
-                    "license_plate": v_pl,
-                    "apparel_color": p_col,
+                    "dispatch": None,
+                    "vehicle_color": track_color_map.get(ev.track_id),
+                    "license_plate": track_plate_map.get(ev.track_id, {}).get("plate_number"),
+                    "apparel_color": track_apparel_map.get(ev.track_id),
                 }
                 self._broadcast_ws(alert_payload)
 
@@ -1018,75 +957,14 @@ class PipelineCoordinator:
             slot.rolling_fps = 15.0
         slot.last_process_time = time.perf_counter()
 
-        # 9. Format Real Tracks DTO for Frontend
-        tracks_dto: List[Dict[str, Any]] = []
-        for trk in tracked_objects:
-            x1, y1, x2, y2 = trk.box
-            prof = motion_profiles.get(trk.track_id)
-            vx, vy = prof.velocity_vector if prof else (0.0, 0.0)
-            spd = prof.speed_px_per_sec if prof else 0.0
-
-            # Find zones object is in
-            in_zones = zone_eval.object_to_zones.get(trk.track_id, [])
-
-            v_col = track_color_map.get(trk.track_id)
-            v_pl = track_plate_map.get(trk.track_id)
-
-            tracks_dto.append({
-                "track_id": trk.track_id,
-                "class_name": trk.class_name,
-                "confidence": round(float(trk.confidence), 2),
-                "box": [round(float(x1), 1), round(float(y1), 1), round(float(x2), 1), round(float(y2), 1)],
-                "normalized_box": [
-                    round(float(x1 / w), 4),
-                    round(float(y1 / h), 4),
-                    round(float(x2 / w), 4),
-                    round(float(y2 / h), 4),
-                ],
-                "velocity": [round(float(vx), 1), round(float(vy), 1)],
-                "speed_px_per_sec": round(float(spd), 1),
-                "trail": [[round(float(pt[0]), 1), round(float(pt[1]), 1)] for pt in trk.trajectory[-12:]],
-                "zones": in_zones,
-                "threat_level": highest_threat_str,
-                "is_breach": has_active_breach,
-                "vehicle_color": v_col,
-                "apparel_color": track_apparel_map.get(trk.track_id),
-                "iff_status": track_iff_map.get(trk.track_id),
-                "license_plate": v_pl.get("plate_number") if v_pl else None,
-                "license_plate_confidence": v_pl.get("confidence") if v_pl else None,
-            })
-
-        # 10. Format Zones DTO
-        zones_dto: List[Dict[str, Any]] = []
-        for z in slot.zone_manager.zones:
-            zd = z.to_dict()
-            zones_dto.append({
-                "id": zd["id"],
-                "name": zd["name"],
-                "tier": zd.get("tier", "TRANSIT_CORRIDOR"),
-                "polygon": zd["polygon"],
-                "coordinate_mode": zd["coordinate_mode"],
-                "color": zd.get("color", [0, 255, 0]),
-                "active": zd.get("active", True),
-            })
-
-        # 11. Format Tripwires DTO
-        tripwires_dto: List[Dict[str, Any]] = []
-        for tw in slot.tripwires:
-            twd = tw.to_dict()
-            pts = twd.get("line_coordinates", [])
-            p_start = pts[0] if len(pts) > 0 else [0.0, 0.5]
-            p_end = pts[1] if len(pts) > 1 else [1.0, 0.5]
-            tripwires_dto.append({
-                "id": twd["id"],
-                "name": twd["name"],
-                "start": p_start,
-                "end": p_end,
-                "coordinate_mode": twd.get("coordinate_mode", "normalized"),
-                "direction": str(twd.get("directional_vector", "INBOUND")),
-                "severity": twd.get("severity", "HIGH"),
-                "active": twd.get("active", True),
-            })
+        tracks_dto = format_tracks(
+            tracked_objects, motion_profiles, zone_eval,
+            w=w, h=h, highest_threat_str=highest_threat_str, has_active_breach=has_active_breach,
+            track_color_map=track_color_map, track_plate_map=track_plate_map,
+            track_apparel_map=track_apparel_map, track_iff_map=track_iff_map,
+        )
+        zones_dto = format_zones(slot.zone_manager.zones)
+        tripwires_dto = format_tripwires(slot.tripwires)
 
         # Entity Counts
         detected_persons = sum(1 for d in detections if d.class_name == "person")

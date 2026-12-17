@@ -12,8 +12,11 @@ import logging
 from pathlib import Path
 import sqlite3
 import threading
+import time
+from src.dispatch import simulated_dispatch
 from typing import Any, Dict, Generator, List, Optional, Tuple, Union
 
+from src.storage.migrations import migrate
 from src.storage.models import (
     CameraHealthLog,
     CameraRecord,
@@ -26,6 +29,21 @@ from src.storage.models import (
 from src.utils.config_loader import get_project_root, load_settings
 
 logger = logging.getLogger("Perimeter-Storage")
+_SQLITE_BUSY_TIMEOUT_SECONDS = 5
+
+
+def _enable_wal(connection: sqlite3.Connection) -> None:
+    # A journal-mode change can return SQLITE_BUSY without using busy_timeout
+    # when concurrent processes open a database still in rollback-journal mode.
+    deadline = time.monotonic() + _SQLITE_BUSY_TIMEOUT_SECONDS
+    while True:
+        try:
+            connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            return
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 class DatabaseManager:
@@ -53,7 +71,6 @@ class DatabaseManager:
         self._schema_file = Path(__file__).resolve().parent / "schema.sql"
         self._local = threading.local()
         self._initialized = False
-        self._initializing = False
         self._init_lock = threading.RLock()
         if initialize:
             self.init_db()
@@ -75,21 +92,25 @@ class DatabaseManager:
     @contextmanager
     def get_connection(self) -> Generator[sqlite3.Connection, None, None]:
         """Context manager yielding a thread-safe connection with Row factory and WAL enabled."""
-        if not self._initialized and not self._initializing:
+        if not self._initialized:
             self.init_db()
+        with self._connect() as conn:
+            yield conn
 
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
             str(self.db_path),
             timeout=10.0,
             check_same_thread=False,
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
         try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute(f"PRAGMA busy_timeout = {_SQLITE_BUSY_TIMEOUT_SECONDS * 1000}")
+            _enable_wal(conn)
+            conn.execute("PRAGMA synchronous = NORMAL;")
             yield conn
             conn.commit()
         except Exception as exc:
@@ -100,48 +121,14 @@ class DatabaseManager:
             conn.close()
 
     def init_db(self) -> None:
-        """Initialize database schema if tables do not exist."""
+        """Initialize or upgrade the database schema once per manager."""
         with self._init_lock:
             if self._initialized:
                 return
-            if not self._schema_file.exists():
-                raise FileNotFoundError(f"Schema file not found at: {self._schema_file}")
-
-            schema_sql = self._schema_file.read_text(encoding="utf-8")
-            self._initializing = True
-            try:
-                with self.get_connection() as conn:
-                    conn.executescript(schema_sql)
-                    self._migrate_incident_schema(conn)
-                self._initialized = True
-            finally:
-                self._initializing = False
+            with self._connect() as conn:
+                migrate(conn, self._schema_file)
+            self._initialized = True
             logger.info("Perimeter Awareness database initialized at %s", self.db_path)
-
-    @staticmethod
-    def _migrate_incident_schema(conn: sqlite3.Connection) -> None:
-        """Add incident lifecycle columns and indexes to existing project databases."""
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(incidents)").fetchall()}
-        additions = {
-            "incident_key": "TEXT",
-            "first_detected_at": "REAL",
-            "last_detected_at": "REAL",
-            "resolved_at": "TEXT",
-        }
-        for name, sql_type in additions.items():
-            if name not in columns:
-                conn.execute(f"ALTER TABLE incidents ADD COLUMN {name} {sql_type}")
-
-        conn.execute(
-            "UPDATE incidents SET first_detected_at = timestamp WHERE first_detected_at IS NULL"
-        )
-        conn.execute(
-            "UPDATE incidents SET last_detected_at = timestamp WHERE last_detected_at IS NULL"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_incidents_incident_key_status "
-            "ON incidents(incident_key, status, last_detected_at)"
-        )
 
     # Alias for API ergonomics
     initialize_schema = init_db
@@ -795,7 +782,7 @@ class DatabaseManager:
         limit: int = 100,
         offset: int = 0,
     ) -> List[IncidentRecord]:
-        """Perform multi-dimensional forensic search across incidents with sub-50ms index query."""
+        """Filter and paginate forensic incident records."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             sql = "SELECT * FROM incidents WHERE 1=1"
@@ -927,6 +914,7 @@ class DatabaseManager:
     ) -> bool:
         """Atomically update incident status, merge details patch, and append an audit log entry."""
         with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             cursor.execute("SELECT status, details_json FROM incidents WHERE id = ?", (incident_id,))
             row = cursor.fetchone()
@@ -968,29 +956,117 @@ class DatabaseManager:
                 """,
                 (incident_id, operator_id, previous_status, new_status, notes),
             )
+            if new_status == "GUARD_DISPATCHED" and details_patch and details_patch.get("dispatch_record"):
+                self._insert_dispatch(conn, details_patch["dispatch_record"])
             return True
 
-    def dispatch_all_incidents(self, operator_id: str = "SOC_OP_01") -> int:
-        """Mark all active (DETECTED, VERIFIED) incidents as GUARD_DISPATCHED in persistent storage."""
+    @staticmethod
+    def _insert_dispatch(conn, record: dict) -> None:
+        conn.execute(
+            """INSERT INTO operator_dispatches
+               (id, incident_id, operator_id, created_at, channel, receipt, status, payload_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (record["dispatch_id"], record.get("incident_id"), record["operator_id"],
+             record["timestamp"], record["radio_channel"], record["receipt"],
+             record["status"], json.dumps(record)),
+        )
+
+    def save_dispatch(self, record: dict) -> None:
         with self.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE incidents
-                SET status = 'GUARD_DISPATCHED', updated_at = (datetime('now', 'utc'))
-                WHERE status IN ('DETECTED', 'VERIFIED')
-                """
+            self._insert_dispatch(conn, record)
+
+    def list_dispatches(self, limit: int = 50) -> list[dict]:
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM operator_dispatches ORDER BY created_at DESC, id LIMIT ?", (limit,)
+            ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+
+    def dispatch_count(self) -> int:
+        with self.get_connection() as conn:
+            return conn.execute("SELECT count(*) FROM operator_dispatches").fetchone()[0]
+
+    def get_dispatch(self, dispatch_id: str) -> dict | None:
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT payload_json, incident_id FROM operator_dispatches WHERE id = ?", (dispatch_id,)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row["payload_json"]), "incident_id": row["incident_id"]}
+
+    def acknowledge_dispatch(self, dispatch_id: str, operator_id: str, report: dict) -> dict:
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT payload_json, debrief_json FROM operator_dispatches WHERE id = ?", (dispatch_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(dispatch_id)
+            if row["debrief_json"]:
+                return json.loads(row["debrief_json"])
+            record = json.loads(row["payload_json"])
+            record.update(
+                acknowledged=True, acknowledged_by=operator_id, acknowledged_at=utc_now_iso(),
+                status="DEBRIEFED",
             )
-            return cursor.rowcount
+            conn.execute(
+                """UPDATE operator_dispatches SET payload_json = ?, status = ?,
+                   acknowledged_by = ?, acknowledged_at = ?, debrief_json = ? WHERE id = ?""",
+                (json.dumps(record), record["status"], operator_id, record["acknowledged_at"],
+                 json.dumps(report), dispatch_id),
+            )
+            return report
+
+    def list_dispatch_debriefs(self, limit: int) -> list[dict]:
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """SELECT debrief_json FROM operator_dispatches WHERE debrief_json IS NOT NULL
+                   ORDER BY acknowledged_at DESC, id LIMIT ?""", (limit,),
+            ).fetchall()
+        return [json.loads(row["debrief_json"]) for row in rows]
+
+    def dispatch_all_incidents(self, operator_id: str = "SOC_OP_01") -> int:
+        """Record one simulated dispatch for each open case in one transaction."""
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT id, camera_id, threat_level, status, details_json FROM incidents WHERE status IN ('DETECTED', 'VERIFIED')"
+            ).fetchall()
+            for row in rows:
+                record = simulated_dispatch(
+                    operator_id=operator_id, incident_id=row["id"], camera_id=row["camera_id"],
+                    channel="Local simulation", callsign="Unassigned", threat_level=row["threat_level"],
+                )
+                details = json.loads(row["details_json"] or "{}")
+                details["dispatch_record"] = record
+                conn.execute(
+                    """UPDATE incidents SET status = 'GUARD_DISPATCHED', details_json = ?,
+                       updated_at = datetime('now', 'utc') WHERE id = ?""",
+                    (json.dumps(details), row["id"]),
+                )
+                conn.execute(
+                    """INSERT INTO incident_audit_logs (incident_id, operator_id, previous_status, new_status, notes)
+                       VALUES (?, ?, ?, 'GUARD_DISPATCHED', 'Bulk simulated dispatch')""",
+                    (row["id"], operator_id, row["status"]),
+                )
+                self._insert_dispatch(conn, record)
+            return len(rows)
 
     def resolve_all_incidents(self, operator_id: str = "SOC_OP_01") -> int:
         """Mark all active (DETECTED, VERIFIED, GUARD_DISPATCHED) incidents as RESOLVED in persistent storage."""
         with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """INSERT INTO incident_audit_logs (incident_id, operator_id, previous_status, new_status, notes)
+                   SELECT id, ?, status, 'RESOLVED', 'Bulk resolution'
+                   FROM incidents WHERE status IN ('DETECTED', 'VERIFIED', 'GUARD_DISPATCHED')""",
+                (operator_id,),
+            )
             cursor = conn.cursor()
             cursor.execute(
                 """
                 UPDATE incidents
-                SET status = 'RESOLVED', updated_at = (datetime('now', 'utc'))
+                SET status = 'RESOLVED', updated_at = datetime('now', 'utc'),
+                    resolved_at = COALESCE(resolved_at, datetime('now', 'utc'))
                 WHERE status IN ('DETECTED', 'VERIFIED', 'GUARD_DISPATCHED')
                 """
             )

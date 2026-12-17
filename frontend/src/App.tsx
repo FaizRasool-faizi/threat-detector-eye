@@ -33,8 +33,6 @@ import {
   SpectrumMode,
 } from "./types";
 import {
-  createDemoCameras,
-  fetchCameras,
   createWebSocket,
   fetchCameraHealthSummary,
   startCamera,
@@ -52,27 +50,11 @@ import {
 } from "./services/api";
 import { CameraHealthBar } from "./components/CameraHealthBar";
 import { soundManager } from "./utils/audio";
-
-function cameraStatusFromHealth(health: {
-  status?: string;
-  is_running?: boolean;
-  worker_status?: string | null;
-}): Camera["status"] {
-  const reported = (health.status || "").toUpperCase();
-  if (health.is_running && health.worker_status?.toUpperCase() === "STREAMING") return "ONLINE";
-  if (reported === "TAMPER_DETECTED" || reported === "DEGRADED" || reported === "OFFLINE") return reported;
-  return "STANDBY";
-}
+import { cameraStatusFromHealth } from "./hooks/cameraHealth";
+import { useCameraRegistry } from "./hooks/useCameraRegistry";
+import { useCameraHealth } from "./hooks/useCameraHealth";
 
 export const App: React.FC = () => {
-  const [cameras, setCameras] = useState<Camera[]>([]);
-  const [cameraRegistryState, setCameraRegistryState] = useState<"loading" | "success" | "empty" | "error">("loading");
-  const [cameraRegistryError, setCameraRegistryError] = useState<string | null>(null);
-  const [cameraHealthState, setCameraHealthState] = useState<"checking" | "fresh" | "stale" | "unavailable">("checking");
-  const [cameraHealthUpdatedAt, setCameraHealthUpdatedAt] = useState<number | null>(null);
-  const cameraHealthUpdatedAtRef = useRef<number | null>(null);
-  const registeredCameraIdsRef = useRef(new Set<string>());
-  const [demoLayoutActive, setDemoLayoutActive] = useState(false);
   const [viewMode, setViewMode] = useState<GridViewMode>("2x2");
   const [spectrumMode, setSpectrumMode] = useState<SpectrumMode>("OPTICAL");
   const [focusedCameraId, setFocusedCameraId] = useState<string | null>(null);
@@ -146,9 +128,7 @@ export const App: React.FC = () => {
     breaches: 0,
   });
   const [currentVideoSource, setCurrentVideoSource] = useState<"sample" | "unknown">("sample");
-  const [attentionIds, setAttentionIds] = useState<string[]>([]);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
-  const [healthAlert, setHealthAlert] = useState<string>("");
   const [activeNav, setActiveNav] = useState<string>("Home");
 
   const [status, setStatus] = useState<SystemStatus>({
@@ -160,13 +140,23 @@ export const App: React.FC = () => {
     ws_connected: false,
   });
 
+  const resetActiveCameraCount = useCallback(() => {
+    setStatus((current) => ({ ...current, active_cameras: 0 }));
+  }, []);
+  const {
+    cameras, setCameras, cameraRegistryState, cameraRegistryError, demoLayoutActive,
+    registeredCameraIdsRef, refreshCameraRegistry, showDemoLayout, markRegistered,
+  } = useCameraRegistry(resetActiveCameraCount);
+  const { cameraHealthState, cameraHealthUpdatedAt, attentionIds, setAttentionIds, healthAlert, setHealthAlert } =
+    useCameraHealth(registeredCameraIdsRef, setCameras, setTelemetries, setStatus);
+
   const [actionableIncidentCount, setActionableIncidentCount] = useState<number | null>(null);
   const displayIncidentCount = actionableIncidentCount !== null
     ? actionableIncidentCount
     : (status.open_incidents || (activeAlarmCameraId ? 1 : 0));
 
   // Browser speech is gated until a user gesture. Unlock it once on the first
-  // interaction so an autonomous dispatch can play instead of being discarded.
+  // interaction so a simulated dispatch can play.
   useEffect(() => {
     let unlocked = false;
     const unlockAudio = () => {
@@ -179,128 +169,6 @@ export const App: React.FC = () => {
     return () => {
       window.removeEventListener("pointerdown", unlockAudio, true);
       window.removeEventListener("keydown", unlockAudio, true);
-    };
-  }, []);
-
-  const refreshCameraRegistry = useCallback(async () => {
-    setCameraRegistryState((current) => current === "success" || current === "empty" ? current : "loading");
-    setCameraRegistryError(null);
-    const result = await fetchCameras();
-    if (!result.ok) {
-      const message = result.error;
-      setCameraRegistryError(message);
-      setCameraRegistryState((current) => current === "success" || current === "empty" ? current : "error");
-      return;
-    }
-    const registered = result.data;
-    setDemoLayoutActive(false);
-    registeredCameraIdsRef.current = new Set(registered.map((camera) => camera.id));
-    setCameras(registered);
-    setCameraRegistryState(registered.length ? "success" : "empty");
-    setStatus((current) => ({ ...current, active_cameras: 0 }));
-  }, []);
-
-  // The registry is the source of camera identities; fixtures are only loaded by an explicit demo action.
-  useEffect(() => {
-    void refreshCameraRegistry();
-  }, [refreshCameraRegistry]);
-
-  // If cameras registry is empty on boot, auto-retry every 3 seconds until loaded
-  useEffect(() => {
-    if (cameras.length === 0) {
-      const timer = window.setInterval(() => {
-        void refreshCameraRegistry();
-      }, 3000);
-      return () => window.clearInterval(timer);
-    }
-  }, [cameras.length, refreshCameraRegistry]);
-
-  // Poll camera health every 3s (Task 7)
-  useEffect(() => {
-    let cancelled = false;
-    let pollInFlight = false;
-
-    const poll = async () => {
-      if (pollInFlight) return;
-      pollInFlight = true;
-      const outcome = await fetchCameraHealthSummary();
-      if (cancelled) {
-        pollInFlight = false;
-        return;
-      }
-      if (!outcome.ok) {
-        setCameraHealthState((current) => current === "fresh" ? "stale" : "unavailable");
-        setCameras((prev) => prev.map((camera) =>
-          !camera.demo_mode && camera.status === "ONLINE" ? { ...camera, status: "STANDBY" } : camera
-        ));
-        setStatus((current) => ({ ...current, active_cameras: 0 }));
-        if (cameraHealthUpdatedAtRef.current === null) {
-          setCameras((prev) => prev.map((camera) => !camera.demo_mode ? { ...camera, status: "STANDBY" } : camera));
-        }
-        pollInFlight = false;
-        return;
-      }
-      const summary = outcome.data;
-
-      const checkedAt = summary.timestamp || Date.now() / 1000;
-      cameraHealthUpdatedAtRef.current = checkedAt;
-      setCameraHealthUpdatedAt(checkedAt);
-      setCameraHealthState("fresh");
-
-      setAttentionIds(summary.attention_required || []);
-      if (summary.attention_required?.length) {
-        setHealthAlert(
-          `CAMERA HEALTH ALERT: ${summary.attention_required.join(", ").toUpperCase()} need attention`
-        );
-      } else {
-        setHealthAlert("");
-      }
-
-      setCameras((prev) => prev.map((cam) => {
-        if (cam.demo_mode) return cam;
-        const h = summary.cameras.find((item) => item.id === cam.id);
-        if (!h) return { ...cam, status: "STANDBY" };
-        const status = cameraStatusFromHealth(h);
-        return { ...cam, status, source_type: h.source_type || cam.source_type, location: h.location || cam.location, name: h.name || cam.name };
-      }));
-
-      setTelemetries((prev) => {
-        const next = { ...prev };
-        for (const h of summary.cameras) {
-          const existing = next[h.id] || {
-            fps: 0,
-            latency_ms: 0,
-            active_tracks: 0,
-            highest_threat: null,
-            breach_active: false,
-          };
-          next[h.id] = {
-            ...existing,
-            fps: h.fps ?? existing.fps,
-            latency_ms: h.latency_ms ?? existing.latency_ms,
-            frames_dropped: h.frames_dropped,
-            is_running: h.is_running,
-            worker_status: h.worker_status,
-            last_error: h.last_error,
-          };
-        }
-        return next;
-      });
-
-      setStatus((s) => ({
-        ...s,
-        active_cameras: summary.cameras.filter((camera) =>
-          registeredCameraIdsRef.current.has(camera.id) && cameraStatusFromHealth(camera) === "ONLINE"
-        ).length,
-      }));
-      pollInFlight = false;
-    };
-
-    poll();
-    const id = window.setInterval(poll, 3000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
     };
   }, []);
 
@@ -1135,9 +1003,7 @@ export const App: React.FC = () => {
         onUpdateCamera={(updated) => {
           soundManager.playAck();
           if (!updated.demo_mode) {
-            registeredCameraIdsRef.current.add(updated.id);
-            setDemoLayoutActive(false);
-            setCameraRegistryState("success");
+            markRegistered(updated.id);
           }
           setCameras((prev) => {
             const registered = prev.filter((camera) => !camera.demo_mode);
@@ -1489,7 +1355,7 @@ export const App: React.FC = () => {
                     <p className="mt-2 text-xs text-slate-500">{cameraRegistryError}</p>
                     <div className="mt-5 flex justify-center gap-3 text-xs">
                       <button onClick={() => void refreshCameraRegistry()} className="rounded border border-cyan-500/50 px-3 py-2 text-cyan-200 hover:bg-cyan-950/60">Retry registry</button>
-                      <button onClick={() => { registeredCameraIdsRef.current = new Set(); setCameras(createDemoCameras()); setDemoLayoutActive(true); setCameraRegistryState("success"); setCameraRegistryError(null); setStatus((current) => ({ ...current, active_cameras: 0 })); }} className="rounded border border-slate-600 px-3 py-2 text-slate-300 hover:bg-slate-800">Show sample layout (demo)</button>
+                      <button onClick={showDemoLayout} className="rounded border border-slate-600 px-3 py-2 text-slate-300 hover:bg-slate-800">Show sample layout (demo)</button>
                     </div>
                   </div>
                 </div>
@@ -1499,7 +1365,7 @@ export const App: React.FC = () => {
                     <div className="text-slate-200 font-bold tracking-widest">NO CAMERAS REGISTERED</div>
                     <p className="mt-2 text-xs text-slate-400">The backend registry is empty. Add a configured camera or open a clearly labeled demo layout.</p>
                     <div className="mt-5 flex justify-center gap-3 text-xs">
-                      <button onClick={() => { registeredCameraIdsRef.current = new Set(); setCameras(createDemoCameras()); setDemoLayoutActive(true); setCameraRegistryState("success"); setStatus((current) => ({ ...current, active_cameras: 0 })); }} className="rounded border border-cyan-500/50 px-3 py-2 text-cyan-200 hover:bg-cyan-950/60">Show sample layout (demo)</button>
+                      <button onClick={showDemoLayout} className="rounded border border-cyan-500/50 px-3 py-2 text-cyan-200 hover:bg-cyan-950/60">Show sample layout (demo)</button>
                       <button onClick={() => void refreshCameraRegistry()} className="rounded border border-slate-600 px-3 py-2 text-slate-300 hover:bg-slate-800">Refresh</button>
                     </div>
                   </div>

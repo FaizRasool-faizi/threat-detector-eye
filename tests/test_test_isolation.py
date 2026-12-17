@@ -7,7 +7,7 @@ from src.storage.models import CameraRecord
 
 
 def test_injected_api_database_never_uses_configured_database(
-    isolated_test_db, monkeypatch
+    isolated_test_db, monkeypatch, sign_in_as_admin
 ):
     configured_db = api_main.db_manager
 
@@ -33,6 +33,7 @@ def test_injected_api_database_never_uses_configured_database(
 
     app = api_main.create_app(database=isolated_test_db)
     with TestClient(app) as client:
+        sign_in_as_admin(client)
         assert client.get("/api/v1/cameras").status_code == 200
         zones = client.get("/api/v1/zones")
         tripwires = client.get("/api/v1/tripwires")

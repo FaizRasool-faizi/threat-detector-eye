@@ -12,6 +12,8 @@ Provides an enterprise-grade forensic investigation environment:
 from __future__ import annotations
 
 import json
+import os
+from dataclasses import replace
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
@@ -24,6 +26,8 @@ from dashboard.utils.event_display import (
     get_severity_color,
 )
 from src.analytics.dossier_generator import ForensicDossierGenerator
+from src.api.evidence import evidence_candidate
+from src.auth import Principal, Role
 from src.incidents.incident_service import IncidentService
 from src.incidents.schemas import (
     DispatchGuardRequest,
@@ -32,6 +36,7 @@ from src.incidents.schemas import (
 )
 from src.storage.db_manager import db_manager
 from src.storage.models import IncidentRecord
+from src.utils.config_loader import get_project_root
 
 
 def _get_threat_badge(threat_level: str) -> str:
@@ -62,10 +67,17 @@ def render_investigation_workspace(
     state: DashboardState,
     container: Optional[Any] = None,
     incident_service: Optional[IncidentService] = None,
+    principal: Principal | None = None,
 ) -> None:
     """Render the forensic incident investigation and dossier workspace."""
     ctx = container or st
     service = incident_service or IncidentService(db=db_manager)
+    can_operate = principal is not None and principal.role >= Role.OPERATOR
+    evidence_root = Path(os.getenv("PERIMETER_EVIDENCE_ROOT") or get_project_root() / "outputs").resolve()
+
+    def contained_path(location: str | None) -> str | None:
+        candidate = evidence_candidate(evidence_root, location) if location else None
+        return str(candidate) if candidate else None
 
     ctx.markdown(
         """
@@ -181,6 +193,12 @@ def render_investigation_workspace(
         )
         selected_id = incident_labels[selected_label]
         selected_inc = next(i for i in incidents if i.id == selected_id)
+        selected_inc = replace(
+            selected_inc,
+            snapshot_path=contained_path(selected_inc.snapshot_path),
+            thumbnail_path=contained_path(selected_inc.thumbnail_path),
+            video_clip_path=contained_path(selected_inc.video_clip_path),
+        )
 
         # Quick Incident Table / Summary Card
         st.markdown(
@@ -210,9 +228,10 @@ def render_investigation_workspace(
         for idx, inc in enumerate(incidents[:6]):
             t_col = thumb_cols[idx % 3]
             with t_col:
-                if inc.snapshot_path and Path(inc.snapshot_path).is_file():
+                snapshot = contained_path(inc.snapshot_path)
+                if snapshot and Path(snapshot).is_file():
                     try:
-                        im = Image.open(inc.snapshot_path)
+                        im = Image.open(snapshot)
                         st.image(im, use_container_width=True, caption=f"{inc.id} ({inc.threat_level})")
                     except Exception:
                         st.caption(f"{inc.id}")
@@ -330,37 +349,37 @@ def render_investigation_workspace(
         act_col1, act_col2, act_col3 = st.columns(3)
 
         with act_col1:
-            if selected_inc.status == "DETECTED":
+            if can_operate and selected_inc.status == "DETECTED":
                 if st.button("✅ Verify Physical Threat", use_container_width=True, key=f"btn_ver_{selected_inc.id}"):
-                    service.verify_incident(selected_inc.id, operator_id="operator_console", notes="Verified via Forensic Workspace")
+                    service.verify_incident(selected_inc.id, operator_id=principal.username, notes="Verified via Forensic Workspace")
                     st.success("Incident verified.")
                     st.rerun()
 
         with act_col2:
-            if selected_inc.status in ("DETECTED", "VERIFIED"):
-                with st.popover("🚨 Dispatch Patrol", use_container_width=True):
+            if can_operate and selected_inc.status in ("DETECTED", "VERIFIED"):
+                with st.popover("Simulate patrol dispatch", use_container_width=True):
                     callsign = st.text_input("Patrol Callsign", value="PATROL-ALPHA-1", key=f"callsign_{selected_inc.id}")
-                    instructions = st.text_input("Instructions", value="Intercept intruder at perimeter breach", key=f"inst_{selected_inc.id}")
+                    instructions = st.text_input("Exercise notes", value="", key=f"inst_{selected_inc.id}")
                     eta = st.number_input("ETA (minutes)", min_value=0.5, max_value=30.0, value=2.0, key=f"eta_{selected_inc.id}")
-                    if st.button("Confirm Dispatch", type="primary", key=f"btn_conf_disp_{selected_inc.id}"):
+                    if st.button("Record simulated dispatch", type="primary", key=f"btn_conf_disp_{selected_inc.id}"):
                         req = DispatchGuardRequest(
                             guard_callsign=callsign,
-                            operator_id="operator_console",
+                            operator_id=principal.username,
                             target_zone=selected_inc.zone_id or "ZONE_PERIMETER",
                             instructions=instructions,
                             estimated_arrival_minutes=float(eta),
                         )
                         service.dispatch_guard(selected_inc.id, req)
-                        st.success(f"Guard {callsign} dispatched.")
+                        st.success(f"Simulated dispatch recorded for {callsign}.")
                         st.rerun()
 
         with act_col3:
-            if selected_inc.status == "GUARD_DISPATCHED":
+            if can_operate and selected_inc.status == "GUARD_DISPATCHED":
                 with st.popover("🛡️ Conclude & Secure", use_container_width=True):
                     summary = st.text_input("Resolution Summary", value="Intruder escorted off premises", key=f"res_{selected_inc.id}")
                     if st.button("Confirm Resolution", type="primary", key=f"btn_conf_res_{selected_inc.id}"):
                         res_req = ResolveIncidentRequest(
-                            operator_id="operator_console",
+                            operator_id=principal.username,
                             summary=summary,
                             actions_taken=["Guard intercept", "Perimeter physical check"],
                             perimeter_status="SECURED",

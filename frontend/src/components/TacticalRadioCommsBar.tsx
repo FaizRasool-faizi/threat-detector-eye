@@ -155,7 +155,7 @@ export const TacticalRadioCommsBar: React.FC<TacticalRadioCommsBarProps> = ({
             </div>
             <div>
               <h2 className="text-xs font-black tracking-widest font-mono text-slate-100 flex items-center gap-1.5 uppercase">
-                Tactical Wireless Comms
+                Simulated Radio Comms
                 <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 text-[9px] font-bold">
                   GUARDIAN-7 AI
                 </span>

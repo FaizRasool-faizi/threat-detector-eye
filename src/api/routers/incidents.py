@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
-from pathlib import Path
-from fastapi.responses import HTMLResponse, FileResponse
-from src.utils.config_loader import get_project_root
+from fastapi import Request
+from fastapi.responses import HTMLResponse
+from urllib.parse import quote
+from src.api.evidence import evidence_candidate, evidence_response
 
 from src.api.schemas import (
     DispatchGuardDTO,
@@ -27,10 +28,9 @@ from src.incidents.schemas import (
 )
 from src.storage.db_manager import db_manager
 from src.storage.models import IncidentRecord
-from src.agents.tactical_soc_agent import tactical_agent, WirelessDispatchRecord
+from src.agents.tactical_soc_agent import tactical_agent
 from src.api.websocket_manager import ws_manager
 import asyncio
-import time
 import logging
 
 logger = logging.getLogger("incidents_router")
@@ -41,11 +41,8 @@ incident_service = IncidentService(db=db_manager)
 def _web_image_path(incident_id: str, raw_path: Optional[str], is_thumb: bool = False) -> str:
     if not raw_path:
         return ""
-    norm = str(raw_path).replace("\\", "/")
-    if "outputs/snapshots/" in norm:
-        sub = norm.split("outputs/snapshots/")[1]
-        return f"/outputs/snapshots/{sub}"
-    return f"/api/v1/incidents/{incident_id}/thumbnail" if is_thumb else f"/api/v1/incidents/{incident_id}/snapshot"
+    suffix = "thumbnail" if is_thumb else "snapshot"
+    return f"/api/v1/incidents/{quote(incident_id, safe='')}/{suffix}"
 
 
 def _to_incident_response(rec: IncidentRecord) -> IncidentResponse:
@@ -66,7 +63,7 @@ def _to_incident_response(rec: IncidentRecord) -> IncidentResponse:
         status=rec.status,
         snapshot_path=snap,
         thumbnail_path=thumb,
-        video_clip_path=rec.video_clip_path,
+        video_clip_path=f"/api/v1/incidents/{quote(rec.id, safe='')}/clip" if rec.video_clip_path else rec.video_clip_path,
         details=rec.details,
         incident_key=rec.incident_key,
         first_detected_at=rec.first_detected_at,
@@ -181,25 +178,37 @@ def get_incident_events(incident_id: str) -> List[Dict[str, Any]]:
     """Return AI event summaries correlated with one operational incident."""
     if incident_service.get_incident(incident_id) is None:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
-    return db_manager.list_incident_events(incident_id)
+    return incident_service.db.list_incident_events(incident_id)
 
 
 @router.get("/{incident_id}/dossier")
-def get_incident_dossier(incident_id: str) -> Dict[str, Any]:
+def get_incident_dossier(incident_id: str, request: Request) -> Dict[str, Any]:
     """Retrieve structured cryptographic forensic dossier with SHA-256 chain of custody."""
-    dossier = incident_service.get_dossier(incident_id)
+    dossier = incident_service.get_dossier(incident_id, snapshot_resolver=_dossier_resolver(request))
     if dossier is None:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
     return dossier
 
 
 @router.get("/{incident_id}/dossier/html", response_class=HTMLResponse)
-def get_incident_dossier_html(incident_id: str):
+def get_incident_dossier_html(incident_id: str, request: Request):
     """Generate standalone, court-admissible HTML forensic dossier with embedded evidence."""
-    html_content = incident_service.get_dossier_html(incident_id)
+    html_content = incident_service.get_dossier_html(incident_id, snapshot_resolver=_dossier_resolver(request))
     if html_content is None:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
-    return HTMLResponse(content=html_content, media_type="text/html")
+    return HTMLResponse(content=html_content, headers={
+        "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+        "Cache-Control": "private, no-store",
+    })
+
+
+def _dossier_resolver(request: Request):
+    def resolve(location: str) -> str:
+        path = evidence_candidate(request.app.state.evidence_root, location)
+        if path is None:
+            raise HTTPException(404, "Dossier evidence is unavailable")
+        return str(path)
+    return resolve
 
 
 def _resolve_actual_incident_id(incident_id: str) -> str:
@@ -211,7 +220,7 @@ def _resolve_actual_incident_id(incident_id: str) -> str:
         if existing:
             return actual_id
         suffix = actual_id.split("-")[-1].lstrip("0")
-        with db_manager.get_connection() as conn:
+        with incident_service.db.get_connection() as conn:
             cur = conn.cursor()
             if suffix:
                 cur.execute(
@@ -227,28 +236,28 @@ def _resolve_actual_incident_id(incident_id: str) -> str:
 
 
 @router.post("/dispatch-all")
-def dispatch_all_active_incidents():
+def dispatch_all_active_incidents(request: Request):
     """Dispatch and clear all currently active (DETECTED, VERIFIED) incidents."""
-    count = db_manager.dispatch_all_incidents()
+    count = request.app.state.database.dispatch_all_incidents(request.state.principal.username)
     return {"ok": True, "dispatched_count": count}
 
 
 @router.post("/resolve-all")
-def resolve_all_active_incidents():
+def resolve_all_active_incidents(request: Request):
     """Resolve and clear all currently active (DETECTED, VERIFIED, GUARD_DISPATCHED) incidents."""
-    count = db_manager.resolve_all_incidents()
+    count = request.app.state.database.resolve_all_incidents(request.state.principal.username)
     return {"ok": True, "resolved_count": count}
 
 
 @router.post("/deduplicate")
-def deduplicate_incidents():
+def deduplicate_incidents(request: Request):
     """Prune repetitive loop/replayed incidents from the database."""
-    count = db_manager.deduplicate_incidents()
+    count = request.app.state.database.deduplicate_incidents()
     return {"ok": True, "pruned_count": count}
 
 
 @router.post("/{incident_id}/verify", response_model=IncidentResponse)
-def verify_incident(incident_id: str, dto: VerifyIncidentDTO):
+def verify_incident(incident_id: str, dto: VerifyIncidentDTO, request: Request):
     """Operator visually confirms physical threat (DETECTED -> VERIFIED)."""
     try:
         actual_id = _resolve_actual_incident_id(incident_id)
@@ -258,7 +267,7 @@ def verify_incident(incident_id: str, dto: VerifyIncidentDTO):
 
         updated = incident_service.verify_incident(
             incident_id=actual_id,
-            operator_id=dto.operator_id,
+            operator_id=request.state.principal.username,
             notes=dto.notes,
         )
         return _to_incident_response(updated)
@@ -269,72 +278,36 @@ def verify_incident(incident_id: str, dto: VerifyIncidentDTO):
 
 
 @router.post("/{incident_id}/dispatch", response_model=IncidentResponse)
-async def dispatch_guard(incident_id: str, dto: DispatchGuardDTO):
+async def dispatch_guard(incident_id: str, dto: DispatchGuardDTO, request: Request):
     """Dispatch tactical guard patrol to breach location (VERIFIED -> GUARD_DISPATCHED)."""
     try:
-        actual_id = _resolve_actual_incident_id(incident_id)
+        actual_id = incident_id
         existing = incident_service.get_incident(actual_id)
         if existing and existing.status == "GUARD_DISPATCHED":
             return _to_incident_response(existing)
 
+        if existing is None:
+            raise KeyError(actual_id)
+        team = tactical_agent.find_assigned_team_for_camera(existing.camera_id)
         req = DispatchGuardRequest(
             guard_callsign=dto.guard_callsign,
-            operator_id=dto.operator_id,
+            operator_id=request.state.principal.username,
             target_zone=dto.target_zone,
             guard_name=dto.guard_name,
             instructions=dto.instructions,
             estimated_arrival_minutes=dto.estimated_arrival_minutes,
-            contact_channel=dto.contact_channel,
+            contact_channel=dto.contact_channel or team.radio_channel,
             priority=dto.priority,
             notes=dto.notes,
         )
-        updated = incident_service.dispatch_guard(incident_id=actual_id, dispatch_info=req)
-
-        # Trigger Tactical SOC AI Agent wireless radio dispatch & WebSocket broadcast
-        try:
-            team = tactical_agent.find_assigned_team_for_camera(updated.camera_id)
-            now = time.time()
-            iso_str = time.strftime("%H:%M:%S Zulu", time.gmtime(now))
-            dispatch_num = len(tactical_agent.dispatch_history) + 101
-            details = updated.details or {}
-            event_name = (updated.event_type or "security incident").replace("_", " ").lower()
-            location = details.get("zone_name") or details.get("zone") or updated.zone_id or updated.camera_id
-            target = f" Track {updated.track_id}." if updated.track_id is not None else ""
-            radio_text = (
-                f"[TACTICAL WIRELESS DISPATCH // {team.radio_channel}] "
-                f"Incident {updated.id}: {event_name} reported in {location}, sector {updated.camera_id.upper()}. "
-                f"Severity {updated.threat_level}.{target} "
-                f"{team.callsign}, led by {team.lead_officer}, dispatched. Estimated arrival 2 minutes. Acknowledge, over."
-            )
-            rec = WirelessDispatchRecord(
-                dispatch_id=f"DSP-INC-{dispatch_num}",
-                timestamp=now,
-                iso_time=iso_str,
-                camera_id=updated.camera_id,
-                sector=updated.camera_id.upper(),
-                threat_level=updated.threat_level,
-                threat_class="RESTRICTED_ZONE",
-                target_track_id=updated.track_id or 0,
-                recipient_team_id=team.team_id,
-                recipient_callsign=team.callsign,
-                recipient_officer=team.lead_officer,
-                radio_channel=f"{team.radio_channel} ({team.radio_freq})",
-                radio_transmission_text=radio_text,
-                siren_tone="RESTRICTED_WAIL",
-                status="TRANSMITTED",
-            )
-            tactical_agent.dispatch_history.append(rec)
-            with tactical_agent._lock:
-                team.status = "RESPONDING"
-
-            if dto.broadcast_radio:
-                await ws_manager.broadcast_json({
-                    "type": "AGENT_WIRELESS_DISPATCH",
-                    **rec.to_dict(),
-                    "incident_id": updated.id,
-                })
-        except Exception as ex:
-            logger.warning("Tactical agent wireless dispatch integration error: %s", ex)
+        updated = incident_service.dispatch_guard(
+            incident_id=actual_id, dispatch_info=req, team_id=team.team_id,
+        )
+        tactical_agent.update_team_status(team.team_id, "RESPONDING")
+        if dto.broadcast_radio:
+            await ws_manager.broadcast_json({
+                "type": "AGENT_WIRELESS_DISPATCH", **updated.details["dispatch_record"],
+            })
 
         return _to_incident_response(updated)
     except KeyError:
@@ -344,7 +317,7 @@ async def dispatch_guard(incident_id: str, dto: DispatchGuardDTO):
 
 
 @router.post("/{incident_id}/resolve", response_model=IncidentResponse)
-def resolve_incident(incident_id: str, dto: ResolveIncidentDTO):
+def resolve_incident(incident_id: str, dto: ResolveIncidentDTO, request: Request):
     """Conclude an incident and confirm perimeter secured (GUARD_DISPATCHED -> RESOLVED)."""
     try:
         actual_id = _resolve_actual_incident_id(incident_id)
@@ -353,7 +326,7 @@ def resolve_incident(incident_id: str, dto: ResolveIncidentDTO):
             return _to_incident_response(existing)
 
         req = ResolveIncidentRequest(
-            operator_id=dto.operator_id,
+            operator_id=request.state.principal.username,
             summary=dto.summary,
             actions_taken=dto.actions_taken,
             perimeter_status=dto.perimeter_status,
@@ -368,11 +341,11 @@ def resolve_incident(incident_id: str, dto: ResolveIncidentDTO):
 
 
 @router.post("/{incident_id}/false-alarm", response_model=IncidentResponse)
-def mark_false_alarm(incident_id: str, dto: FalseAlarmDTO):
+def mark_false_alarm(incident_id: str, dto: FalseAlarmDTO, request: Request):
     """Classify an incident as a false alarm with standardized taxonomy."""
     try:
         req = FalseAlarmRequest(
-            operator_id=dto.operator_id,
+            operator_id=request.state.principal.username,
             reason=dto.reason,
             notes=dto.notes,
         )
@@ -385,43 +358,27 @@ def mark_false_alarm(incident_id: str, dto: FalseAlarmDTO):
 
 
 @router.get("/{incident_id}/snapshot")
-def get_incident_snapshot(incident_id: str):
+def get_incident_snapshot(incident_id: str, request: Request):
     """Serve evidence snapshot image file for an incident."""
-    actual_id = _resolve_actual_incident_id(incident_id)
-    rec = incident_service.get_incident(actual_id)
+    rec = incident_service.get_incident(incident_id)
     if not rec:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
-    target_path = rec.snapshot_path or rec.thumbnail_path
-    if not target_path:
-        raise HTTPException(status_code=404, detail="No snapshot registered for this incident.")
-    path = Path(target_path)
-    if not path.is_absolute():
-        path = get_project_root() / path
-    if not path.exists():
-        raise HTTPException(status_code=404, detail=f"Snapshot file not found on disk: {target_path}")
-    return FileResponse(str(path), media_type="image/jpeg")
+    return evidence_response(request.app.state.evidence_root, rec.snapshot_path, rec.thumbnail_path)
 
 
 @router.get("/{incident_id}/thumbnail")
-def get_incident_thumbnail(incident_id: str):
+def get_incident_thumbnail(incident_id: str, request: Request):
     """Serve intruder crop thumbnail image file for an incident."""
-    actual_id = _resolve_actual_incident_id(incident_id)
-    rec = incident_service.get_incident(actual_id)
+    rec = incident_service.get_incident(incident_id)
     if not rec:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
-    target_path = rec.thumbnail_path or rec.snapshot_path
-    if not target_path:
-        raise HTTPException(status_code=404, detail="No thumbnail registered for this incident.")
-    path = Path(target_path)
-    if not path.is_absolute():
-        path = get_project_root() / path
-    if not path.exists():
-        if rec.snapshot_path:
-            alt_path = Path(rec.snapshot_path)
-            if not alt_path.is_absolute():
-                alt_path = get_project_root() / alt_path
-            if alt_path.exists():
-                return FileResponse(str(alt_path), media_type="image/jpeg")
-        raise HTTPException(status_code=404, detail=f"Thumbnail file not found on disk: {target_path}")
-    return FileResponse(str(path), media_type="image/jpeg")
+    return evidence_response(request.app.state.evidence_root, rec.thumbnail_path, rec.snapshot_path)
+
+
+@router.get("/{incident_id}/clip")
+def get_incident_clip(incident_id: str, request: Request):
+    rec = incident_service.get_incident(incident_id)
+    if not rec:
+        raise HTTPException(404, "Incident not found")
+    return evidence_response(request.app.state.evidence_root, rec.video_clip_path)
 

@@ -6,6 +6,7 @@ experience with live video surveillance, active alert center, evidence archive,
 audio alerts, and operational analytics.
 """
 
+import os
 from pathlib import Path
 import sys
 import time
@@ -40,6 +41,8 @@ from dashboard.components import (
 from dashboard.services.dashboard_state import DashboardState
 from dashboard.services.pipeline_service import PipelineService
 from dashboard.utils.event_display import mask_rtsp_url
+from src.auth import SESSION_COOKIE, SESSION_SECONDS, Role, SessionStore, authenticate, load_accounts
+from src.storage.db_manager import db_manager
 from src.utils.config_loader import (
     load_events_config,
     load_settings,
@@ -61,6 +64,52 @@ def init_session_state(settings: dict) -> None:
         st.session_state.is_running = False
 
 
+def require_dashboard_session():
+    """Authenticate before loading any operational data into Streamlit widgets."""
+    if os.getenv("PERIMETER_STREAMLIT_SHARED_SESSION") == "1":
+        token = st.context.cookies.get(SESSION_COOKIE)
+        sessions = SessionStore(db_manager)
+        principal = sessions.identify(token)
+        if principal:
+            st.sidebar.caption(f"{principal.username} · {principal.role.name.lower()}")
+            st.sidebar.caption("Simulated dispatch")
+            if not st.sidebar.button("Sign out"):
+                return principal
+            sessions.revoke(token)
+        pipeline = st.session_state.get("pipeline_service")
+        if pipeline is not None:
+            pipeline.close()
+        st.session_state.clear()
+        st.link_button("Sign in to Perimeter Awareness", "/")
+        return None
+
+    principal = st.session_state.get("operator")
+    if principal and time.time() < st.session_state.get("operator_expires", 0):
+        st.sidebar.caption(f"{principal.username} · {principal.role.name.lower()}")
+        st.sidebar.caption("Simulated dispatch")
+        if not st.sidebar.button("Sign out"):
+            return principal
+    if principal:
+        pipeline = st.session_state.get("pipeline_service")
+        if pipeline is not None:
+            pipeline.close()
+        st.session_state.clear()
+        st.rerun()
+
+    st.title("Sign in to Perimeter Awareness")
+    with st.form("perimeter_sign_in", clear_on_submit=True):
+        username = st.text_input("Username", max_chars=128)
+        password = st.text_input("Password", type="password", max_chars=256)
+        if st.form_submit_button("Sign in"):
+            principal = authenticate(load_accounts(), username, password)
+            if principal is not None:
+                st.session_state.operator = principal
+                st.session_state.operator_expires = time.time() + SESSION_SECONDS
+                st.rerun()
+            st.error("Invalid username or password.")
+    return None
+
+
 def main() -> None:
     """Main security monitoring dashboard execution cycle."""
     st.set_page_config(
@@ -69,6 +118,12 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
+
+    principal = require_dashboard_session()
+    if principal is None:
+        return
+    can_operate = principal.role >= Role.OPERATOR
+    can_configure = principal.role >= Role.ADMIN
 
     settings = load_settings()
     events_cfg = load_events_config()
@@ -109,7 +164,10 @@ def main() -> None:
         "Source Type",
         source_type_options,
         index=default_idx,
+        disabled=not can_configure,
     )
+    if not can_configure:
+        source_choice = source_type_options[default_idx]
 
     # Automatically stop and reset previous pipeline and state when user switches camera source
     if "current_source_choice" not in st.session_state:
@@ -126,16 +184,16 @@ def main() -> None:
     source_key = "rtsp"
     if source_choice == "Mobile RTSP / IP Stream":
         source_key = "rtsp"
-        default_rtsp = dash_cfg.get("default_rtsp_url", "rtsp://admin:admin@10.200.79.95:8554/live/0")
-        source_val = st.sidebar.text_input("RTSP Stream URL", value=default_rtsp)
+        default_rtsp = dash_cfg.get("default_rtsp_url", "rtsp://192.168.100.42:8554/live/0")
+        source_val = st.sidebar.text_input("RTSP Stream URL", value=default_rtsp, type="password") if can_configure else default_rtsp
     elif source_choice == "Hardware Camera":
         source_key = "webcam"
         default_cam = int(dash_cfg.get("default_webcam_index", 0))
-        source_val = st.sidebar.number_input("Camera Device Index", min_value=0, max_value=10, value=default_cam)
+        source_val = st.sidebar.number_input("Camera Device Index", min_value=0, max_value=10, value=default_cam) if can_configure else default_cam
     else:
         source_key = "recorded"
         default_vid = dash_cfg.get("default_recorded_path", "recordings/input/sample_perimeter.mp4")
-        source_val = st.sidebar.text_input("Video File Path", value=default_vid)
+        source_val = st.sidebar.text_input("Video File Path", value=default_vid) if can_configure else default_vid
 
     # Zone Presets tailored to camera context
     st.sidebar.markdown("---")
@@ -146,7 +204,9 @@ def main() -> None:
         "Wide Angle Full Surveillance",
     ]
     default_preset_idx = 0 if source_choice in ("Mobile RTSP / IP Stream", "Hardware Camera") else 1
-    selected_preset = st.sidebar.selectbox("Active Zone Configuration", zone_preset_options, index=default_preset_idx)
+    selected_preset = st.sidebar.selectbox("Active Zone Configuration", zone_preset_options, index=default_preset_idx, disabled=not can_configure)
+    if not can_configure:
+        selected_preset = zone_preset_options[default_preset_idx]
 
     # Dynamic zones configuration tailored to the scene
     if selected_preset == "Room / Office Camera Perimeter":
@@ -220,10 +280,10 @@ def main() -> None:
     c_start, c_stop = st.sidebar.columns(2)
     c_pause, c_reset = st.sidebar.columns(2)
 
-    start_clicked = c_start.button("▶ START", use_container_width=True, type="primary")
-    stop_clicked = c_stop.button("⏹ STOP", use_container_width=True)
-    pause_clicked = c_pause.button("⏸ PAUSE", use_container_width=True)
-    reset_clicked = c_reset.button("🔄 RESET", use_container_width=True)
+    start_clicked = c_start.button("▶ START", use_container_width=True, type="primary", disabled=not can_operate)
+    stop_clicked = c_stop.button("⏹ STOP", use_container_width=True, disabled=not can_operate)
+    pause_clicked = c_pause.button("⏸ PAUSE", use_container_width=True, disabled=not can_operate)
+    reset_clicked = c_reset.button("🔄 RESET", use_container_width=True, disabled=not can_operate)
 
     st.sidebar.markdown("---")
     st.sidebar.subheader("🔊 Audio Alerts")
@@ -237,17 +297,22 @@ def main() -> None:
             max_value=1.0,
             value=float(settings.get("detection", {}).get("confidence_threshold", 0.35)),
             step=0.05,
+            disabled=not can_configure,
         )
         show_zones = st.checkbox("Render Perimeter Zones", value=dash_cfg.get("show_zones", True))
         show_tracking = st.checkbox("Render Subject Tracking", value=dash_cfg.get("show_tracking", True))
         show_alerts = st.checkbox("Render Live Visual Alerts", value=dash_cfg.get("show_alerts", True))
-        save_snapshots = st.checkbox("Save Photographic Evidence", value=dash_cfg.get("save_snapshots", True))
-        logging_enabled = st.checkbox("Enable Security Audit Logging", value=dash_cfg.get("logging_enabled", True))
+        save_snapshots = st.checkbox("Save Photographic Evidence", value=dash_cfg.get("save_snapshots", True), disabled=not can_configure)
+        logging_enabled = st.checkbox("Enable Security Audit Logging", value=dash_cfg.get("logging_enabled", True), disabled=not can_configure)
+    if not can_configure:
+        conf_thresh = float(settings.get("detection", {}).get("confidence_threshold", 0.35))
+        save_snapshots = dash_cfg.get("save_snapshots", True)
+        logging_enabled = dash_cfg.get("logging_enabled", True)
 
     # ---------------------------------------------------------
     # CONTROL LOGIC
     # ---------------------------------------------------------
-    if reset_clicked:
+    if can_operate and reset_clicked:
         if st.session_state.pipeline_service is not None:
             st.session_state.pipeline_service.close()
             st.session_state.pipeline_service = None
@@ -255,7 +320,7 @@ def main() -> None:
         state.reset()
         st.rerun()
 
-    if stop_clicked:
+    if can_operate and stop_clicked:
         if st.session_state.pipeline_service is not None:
             st.session_state.pipeline_service.close()
             st.session_state.pipeline_service = None
@@ -264,13 +329,13 @@ def main() -> None:
         state.stopped = True
         st.rerun()
 
-    if pause_clicked:
+    if can_operate and pause_clicked:
         st.session_state.is_running = False
         state.running = False
         state.paused = True
         st.rerun()
 
-    if start_clicked:
+    if can_operate and start_clicked:
         try:
             # Cleanly close previous pipeline and reset previous session state
             if st.session_state.pipeline_service is not None:
@@ -377,7 +442,7 @@ def main() -> None:
                 render_live_monitor(state)
 
         with col_alerts:
-            render_alert_center(state)
+            render_alert_center(state, can_acknowledge=can_operate)
 
         st.markdown("---")
         render_zone_panel(state)
@@ -389,7 +454,7 @@ def main() -> None:
         render_perimeter_map(state)
 
     with tab_evidence:
-        render_investigation_workspace(state)
+        render_investigation_workspace(state, principal=principal)
 
     with tab_analytics:
         render_analytics_view(state)

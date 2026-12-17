@@ -1,8 +1,6 @@
 import { Camera } from "../types";
 
-const defaultHost = typeof window !== "undefined" && window.location.hostname ? window.location.hostname : "127.0.0.1";
-export const API_BASE = ((import.meta as any).env?.VITE_API_URL as string) || `http://${defaultHost}:8001/api/v1`;
-export const API_ORIGIN = API_BASE.replace(/\/api\/v1\/?$/, "");
+export const API_BASE = "/api/v1";
 
 export type ApiOutcome<T> =
   | { ok: true; data: T; updatedAt: number }
@@ -250,7 +248,8 @@ export function createWebSocket(
   const connect = () => {
     if (isClosed) return;
     try {
-      const wsUrl = ((import.meta as any).env?.VITE_WS_URL as string) || (API_BASE.replace(/^http/, "ws") + "/ws/telemetry");
+      const wsUrl = new URL(API_BASE + "/ws/telemetry", window.location.origin);
+      wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(wsUrl);
       ws.onopen = () => {
         onOpen?.();
@@ -564,7 +563,10 @@ export interface WirelessDispatch {
   radio_channel: string;
   radio_transmission_text: string;
   siren_tone: string;
-  status: "TRANSMITTED" | "RESOLVED" | "FALSE_ALARM" | "DEBRIEFED";
+  status: "SIMULATED" | "TRANSMITTED" | "RESOLVED" | "FALSE_ALARM" | "DEBRIEFED";
+  delivery_mode?: "simulation";
+  receipt?: string;
+  operator_id?: string;
   acknowledged?: boolean;
   incident_id?: string;
   details?: Record<string, any>;

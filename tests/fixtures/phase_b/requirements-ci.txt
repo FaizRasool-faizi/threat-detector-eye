@@ -1,0 +1,15 @@
+# Install torch 2.6.0 and torchvision 0.21.0 from the CPU wheel index first.
+fastapi==0.141.1
+httpx==0.28.1
+numpy==2.4.6
+opencv-python==5.0.0.93
+pydantic==2.13.5
+pytest==9.1.1
+pyserial==3.5
+PyYAML==6.0.3
+starlette==1.7.0
+streamlit==1.64.0
+supervision==0.30.5
+ultralytics==8.4.162
+uvicorn==0.54.0
+websockets==16.1.1

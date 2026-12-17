@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from uuid import uuid4
 
-from src.agents.tactical_soc_agent import tactical_agent
+from src.agents.tactical_soc_agent import WirelessDispatchRecord, tactical_agent
 from src.api.websocket_manager import ws_manager
+from src.dispatch import simulated_dispatch
+from src.incidents.incident_service import IncidentService
+from src.incidents.schemas import FalseAlarmRequest, InvalidIncidentTransitionError, ResolveIncidentRequest
 
 router = APIRouter(prefix="/agents", tags=["Tactical AI SOC Agents"])
 
@@ -22,9 +26,12 @@ class ManualDispatchDrillRequest(BaseModel):
 
 
 @router.get("/status")
-def get_agent_status() -> Dict[str, Any]:
+def get_agent_status(request: Request) -> Dict[str, Any]:
     """Retrieve operational health, mode, and statistics for the Tactical SOC AI Agent."""
-    return tactical_agent.get_status()
+    database = request.app.state.database
+    latest = database.list_dispatches(1)
+    return {**tactical_agent.get_status(), "mode": "SIMULATION", "delivery_mode": "simulation",
+            "total_dispatches": database.dispatch_count(), "last_dispatch": latest[0] if latest else None}
 
 
 @router.get("/duty-roster")
@@ -35,89 +42,29 @@ def get_duty_roster() -> List[Dict[str, Any]]:
 
 
 @router.get("/dispatches")
-def get_dispatches(limit: int = Query(default=50, ge=1, le=200)) -> List[Dict[str, Any]]:
-    """Retrieve recent history of autonomous wireless radio dispatches."""
-    return tactical_agent.get_dispatches(limit=limit)
+def get_dispatches(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> List[Dict[str, Any]]:
+    """Retrieve durable simulated dispatch receipts."""
+    return request.app.state.database.list_dispatches(limit)
 
 
 @router.post("/dispatch-manual")
 @router.post("/dispatch/manual")
-async def trigger_manual_dispatch(req: ManualDispatchDrillRequest) -> Dict[str, Any]:
-    """Simulate a tactical agent wireless dispatch drill and broadcast via WebSockets."""
-    is_armed = req.threat_class == "WEAPON"
-    is_tripwire = req.threat_class == "TRIPWIRE_BREACH"
-
-    record = tactical_agent.evaluate_and_dispatch(
-        camera_id=req.camera_id,
-        event_type="SIMULATED_DRILL",
-        severity=req.severity,
-        object_class="gun" if is_armed else ("car" if req.threat_class == "VEHICLE" else "person"),
-        track_id=999,
-        zone_name="Zone A: West Critical Asset Depot",
-        zone_tier="RESTRICTED_CORE",
-        is_armed=is_armed,
-        weapon_type="HANDGUN" if is_armed else None,
-        is_tripwire=is_tripwire,
-        tripwire_name="TW-01 North Laser Fence" if is_tripwire else None,
-        speed_kmh=6.4,
-        dwell_seconds=12.0,
+async def trigger_manual_dispatch(req: ManualDispatchDrillRequest, request: Request) -> Dict[str, Any]:
+    """Record a manual drill and notify authenticated consoles."""
+    database = request.app.state.database
+    if database.get_camera(req.camera_id) is None:
+        raise HTTPException(404, "Camera not found")
+    team = tactical_agent.find_assigned_team_for_camera(req.camera_id)
+    record = simulated_dispatch(
+        operator_id=request.state.principal.username, camera_id=req.camera_id,
+        channel=team.radio_channel, callsign=team.callsign, team_id=team.team_id,
+        officer=team.lead_officer, threat_level=req.severity, threat_class=req.threat_class,
+        message=req.message or "Operator started a drill.",
     )
-
-    if record is None:
-        # If cooldown blocked, force a fresh dispatch ID for manual drill
-        team = tactical_agent.find_assigned_team_for_camera(req.camera_id)
-        dispatch_num = len(tactical_agent.dispatch_history) + 101
-        import time
-
-        now = time.time()
-        iso_str = time.strftime("%H:%M:%S Zulu", time.gmtime(now))
-        radio_text = (
-            f"[TACTICAL WIRELESS DISPATCH // {team.radio_channel}] "
-            f"MANUAL DRILL: ALL STATIONS BREAK-BREAK. THIS IS {tactical_agent.agent_id} SOC AI-AGENT. "
-            f"PRIORITY DRILL TRANSMISSION TO {team.callsign} ({team.lead_officer}). "
-            f"SECTOR: {req.camera_id.upper()} | DRILL CLASSIFICATION: {req.threat_class}. "
-            f"ACKNOWLEDGE RECEIPT OVER."
-        )
-        from src.agents.tactical_soc_agent import WirelessDispatchRecord
-
-        record = WirelessDispatchRecord(
-            dispatch_id=f"DSP-MANUAL-{dispatch_num}",
-            timestamp=now,
-            iso_time=iso_str,
-            camera_id=req.camera_id,
-            sector=req.camera_id.upper(),
-            threat_level=req.severity,
-            threat_class=req.threat_class,
-            target_track_id=999,
-            recipient_team_id=team.team_id,
-            recipient_callsign=team.callsign,
-            recipient_officer=team.lead_officer,
-            radio_channel=f"{team.radio_channel} ({team.radio_freq})",
-            radio_transmission_text=radio_text,
-            siren_tone=(
-                "WEAPON_WARBLE"
-                if is_armed
-                else (
-                    "VEHICLE_KLAXON"
-                    if req.threat_class == "VEHICLE"
-                    else ("OBJECT_SONAR" if req.threat_class == "OBJECT" else "RESTRICTED_WAIL")
-                )
-            ),
-            status="TRANSMITTED",
-        )
-        tactical_agent.dispatch_history.append(record)
-
-    # Broadcast via WebSocket so all connected operator consoles immediately hear the radio chirp & siren
-    broadcast_data = {
-        "type": "AGENT_WIRELESS_DISPATCH",
-        **record.to_dict(),
-    }
-    await ws_manager.broadcast_json(broadcast_data)
-
-    return {
-        "status": "DISPATCH_TRANSMITTED",
-        "record": record.to_dict(),
-    }
+    database.save_dispatch(record)
+    tactical_agent.update_team_status(team.team_id, "RESPONDING")
+    await ws_manager.broadcast_json({"type": "AGENT_WIRELESS_DISPATCH", **record})
+    return {"status": "DISPATCH_SIMULATED", "record": record}
 
 
 class GuardDebriefRequest(BaseModel):
@@ -135,33 +82,62 @@ class GuardDebriefRequest(BaseModel):
 
 
 @router.post("/debrief")
-async def submit_guard_debrief(req: GuardDebriefRequest) -> Dict[str, Any]:
+async def submit_guard_debrief(req: GuardDebriefRequest, request: Request) -> Dict[str, Any]:
     """Submit field patrol post-incident debriefing, conclude incident, and generate After-Action Report (AAR)."""
+    database = request.app.state.database
+    operator = request.state.principal.username
+    record = database.get_dispatch(req.dispatch_id)
+    if record is None:
+        raise HTTPException(404, "Dispatch receipt not found")
+    incident_id = record["incident_id"]
+    if req.incident_id and req.incident_id != incident_id:
+        raise HTTPException(409, "Dispatch belongs to a different incident")
+    if incident_id:
+        service = IncidentService(db=database)
+        incident = service.get_incident(incident_id)
+        try:
+            if incident and incident.status not in {"RESOLVED", "FALSE_ALARM"}:
+                if req.resolution == "FALSE_ALARM_VERIFIED":
+                    service.mark_false_alarm(incident_id, FalseAlarmRequest(
+                        operator_id=operator, reason="OTHER", notes=req.guard_notes,
+                    ))
+                else:
+                    service.resolve_incident(incident_id, ResolveIncidentRequest(
+                        operator_id=operator, summary=req.guard_notes, actions_taken=[req.action_taken],
+                    ))
+        except InvalidIncidentTransitionError as exc:
+            raise HTTPException(409, str(exc)) from exc
     report = tactical_agent.submit_guard_debrief(
         dispatch_id=req.dispatch_id,
         resolution=req.resolution,
         guard_notes=req.guard_notes,
         action_taken=req.action_taken,
         officer_name=req.officer_name,
-        incident_id=req.incident_id,
+        dispatch_record=WirelessDispatchRecord(**{
+            key: value for key, value in record.items() if key in WirelessDispatchRecord.__dataclass_fields__
+        }),
     )
+    report_payload = database.acknowledge_dispatch(req.dispatch_id, operator, {
+        **report.to_dict(), "report_id": "AAR-" + uuid4().hex, "incident_id": incident_id,
+        "operator_id": operator, "delivery_mode": "simulation",
+    })
 
     # Broadcast debrief completion event across WebSockets so consoles refresh their status
     await ws_manager.broadcast_json({
         "type": "AGENT_DEBRIEF_COMPLETED",
-        "report": report.to_dict(),
+        "report": report_payload,
     })
 
     return {
         "status": "AAR_COMPILED",
-        "report": report.to_dict(),
+        "report": report_payload,
     }
 
 
 @router.get("/reports")
-def get_after_action_reports(limit: int = Query(default=50, ge=1, le=200)) -> List[Dict[str, Any]]:
+def get_after_action_reports(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> List[Dict[str, Any]]:
     """Retrieve history of completed After-Action Reports (AAR)."""
-    return tactical_agent.get_after_action_reports(limit=limit)
+    return request.app.state.database.list_dispatch_debriefs(limit)
 
 
 class TeamStatusUpdateRequest(BaseModel):

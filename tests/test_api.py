@@ -22,10 +22,11 @@ def temp_db(tmp_path):
 
 
 @pytest.fixture
-def client(temp_db):
+def client(temp_db, sign_in_as_admin):
     """FastAPI TestClient with isolated temporary database."""
     app = create_app(database=temp_db)
     with TestClient(app) as test_client:
+        sign_in_as_admin(test_client)
         yield test_client
 
 

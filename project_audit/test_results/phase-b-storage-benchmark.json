@@ -1,0 +1,61 @@
+{
+  "sqlite_version": "3.45.1",
+  "synthetic_rows": 40000,
+  "iterations_per_query_per_version": 150,
+  "results_match": true,
+  "schema_v1": {
+    "recent_forensic_search": {
+      "plan": [
+        "SCAN incidents",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 82.3584,
+      "p95_ms": 103.794
+    },
+    "camera_and_status_search": {
+      "plan": [
+        "SEARCH incidents USING INDEX idx_incidents_status (status=?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 9.762,
+      "p95_ms": 15.2904
+    },
+    "status_list": {
+      "plan": [
+        "SEARCH incidents USING INDEX idx_incidents_status (status=?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 27.3799,
+      "p95_ms": 43.3016
+    }
+  },
+  "schema_v2": {
+    "recent_forensic_search": {
+      "plan": [
+        "SCAN incidents USING INDEX idx_incidents_timestamp"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 0.4829,
+      "p95_ms": 1.0915
+    },
+    "camera_and_status_search": {
+      "plan": [
+        "SEARCH incidents USING INDEX idx_incidents_camera_status_timestamp (camera_id=? AND status=?)"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 0.5692,
+      "p95_ms": 0.9339
+    },
+    "status_list": {
+      "plan": [
+        "SEARCH incidents USING INDEX idx_incidents_status_created_at (status=?)"
+      ],
+      "rows_returned": 100,
+      "p50_ms": 0.5417,
+      "p95_ms": 1.1815
+    }
+  }
+}

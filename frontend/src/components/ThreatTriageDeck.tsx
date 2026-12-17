@@ -25,7 +25,6 @@ import {
   resolveIncident,
   dispatchAllIncidents,
   ApiIncident,
-  API_ORIGIN,
 } from "../services/api";
 import { DossierData } from "./TargetDossierModal";
 
@@ -304,7 +303,7 @@ export const ThreatTriageDeck: React.FC<ThreatTriageDeckProps> = ({
             speedKmh: inc.details?.speed_kmh || 3.2,
             timestamp: inc.timestamp ? new Date(inc.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Recent",
             status: inc.status === "DETECTED" ? "ACTIVE" : (inc.status as any),
-            snapshotUrl: inc.snapshot_path ? `${API_ORIGIN}/${inc.snapshot_path}` : undefined,
+            snapshotUrl: inc.snapshot_path || undefined,
             vehicleColor,
             licensePlate,
             apparelColor,

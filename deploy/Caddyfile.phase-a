@@ -1,0 +1,25 @@
+{$PERIMETER_SITE_ADDRESS:http://127.0.0.1:8080} {
+	bind {$PERIMETER_SITE_BIND:127.0.0.1}
+
+	@api path /api/* /outputs/*
+	handle @api {
+		reverse_proxy 127.0.0.1:{$PERIMETER_API_PORT:8001}
+	}
+
+	@dashboard path /dashboard /dashboard/*
+	handle @dashboard {
+		forward_auth 127.0.0.1:{$PERIMETER_API_PORT:8001} {
+			uri /api/v1/auth/me
+			header_up -Connection
+			header_up -Upgrade
+		}
+		header Cache-Control "private, no-store"
+		reverse_proxy 127.0.0.1:{$PERIMETER_STREAMLIT_PORT:8501}
+	}
+
+	handle {
+		root * frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

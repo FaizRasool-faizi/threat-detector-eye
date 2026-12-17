@@ -89,7 +89,7 @@ export const AlarmBanner: React.FC<AlarmBannerProps> = ({
           className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 border border-red-400 text-white text-xs font-mono font-black tracking-wide shadow-[0_0_15px_rgba(239,68,68,0.7)] transition-all hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-red-600"
         >
           <ShieldAlert className="w-4 h-4" />
-          {incidentStatus === "GUARD_DISPATCHED" ? "PATROL DISPATCHED" : hasLinkedIncident ? "DISPATCH GUARD PATROL" : "NO LINKED INCIDENT"}
+          {incidentStatus === "GUARD_DISPATCHED" ? "SIMULATED DISPATCH RECORDED" : hasLinkedIncident ? "SIMULATE DISPATCH" : "NO LINKED INCIDENT"}
         </button>
 
         {hasLinkedIncident && ["DETECTED", "VERIFIED"].includes(incidentStatus || "") && <button

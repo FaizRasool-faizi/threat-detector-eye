@@ -476,6 +476,7 @@ class TacticalSOCAgent:
         action_taken: str = "Standard tactical interdiction procedure executed.",
         officer_name: Optional[str] = None,
         incident_id: Optional[str] = None,
+        dispatch_record: Optional[WirelessDispatchRecord] = None,
     ) -> AfterActionReport:
         """Process an on-duty field guard's post-interception report, conclude the incident, and compile an After-Action Report (AAR)."""
         import hashlib
@@ -484,7 +485,7 @@ class TacticalSOCAgent:
 
         with self._lock:
             # 1. Locate dispatch record
-            dispatch_rec = next((d for d in self.dispatch_history if d.dispatch_id == dispatch_id), None)
+            dispatch_rec = dispatch_record or next((d for d in self.dispatch_history if d.dispatch_id == dispatch_id), None)
             if dispatch_rec:
                 dispatch_rec.status = "RESOLVED" if resolution == "TARGET_APPREHENDED" else ("FALSE_ALARM" if resolution == "FALSE_ALARM_VERIFIED" else "DEBRIEFED")
                 dispatch_rec.acknowledged = True

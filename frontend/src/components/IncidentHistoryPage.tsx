@@ -17,7 +17,7 @@ type StatusFilter = "ALL" | "DETECTED" | "VERIFIED" | "GUARD_DISPATCHED" | "RESO
 const STATUS_LABEL: Record<string, string> = {
   DETECTED: "Active",
   VERIFIED: "Acknowledged",
-  GUARD_DISPATCHED: "Dispatched",
+  GUARD_DISPATCHED: "Simulated dispatch",
   RESOLVED: "Resolved",
   FALSE_ALARM: "False Alarm",
 };
@@ -136,7 +136,7 @@ export const IncidentHistoryPage: React.FC = () => {
 
         <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#172844] bg-[#091222] p-3 md:grid-cols-4 xl:grid-cols-7">
           <select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)} className="filter-select">
-            <option value="ALL">All statuses</option><option value="DETECTED">Active</option><option value="VERIFIED">Acknowledged</option><option value="GUARD_DISPATCHED">Dispatched</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">False alarm</option>
+            <option value="ALL">All statuses</option><option value="DETECTED">Active</option><option value="VERIFIED">Acknowledged</option><option value="GUARD_DISPATCHED">Simulated dispatch</option><option value="RESOLVED">Resolved</option><option value="FALSE_ALARM">False alarm</option>
           </select>
           <select aria-label="Filter by severity" value={severity} onChange={(e) => setSeverity(e.target.value)} className="filter-select">
             <option value="ALL">All severity</option>{["P0", "P1", "P2", "P3", "P4"].map((level) => <option key={level}>{level}</option>)}
